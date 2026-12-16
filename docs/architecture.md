@@ -617,6 +617,14 @@ Existing playback evidence and event failure counters are retained. Prepared
 catalogues and the final pre-Play check also require the current compatibility
 generation, when supplied by the player, in addition to service-session identity.
 
+A confirmed incompatible runtime pauses new stream selections and route acquisition
+while read-only health probes continue. This takes precedence over a pending network
+label; it does not manufacture an event refusal or consume route changes. Existing
+saved incompatibility records acquire a probe on upgrade. Full runtime recovery
+releases this hold and reevaluates current intent; manual control and cancellation
+remain available. Network operations preserve explicit JavaScript/native contract
+failure causes instead of replacing them with generic startup deadlines.
+
 
 ## Plex title and artwork integration (0.16.1)
 

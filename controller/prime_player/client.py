@@ -23,7 +23,7 @@ COMPATIBILITY_MESSAGES = {
     "prime_network_recovering": "Prime network transition is pending; watch plan retained",
     "prime_network_disabled": "Managed networking must be enabled in Prime Player",
     "prime_runtime_recovering": "Prime runtime update is being handled automatically; watch plan retained",
-    "prime_runtime_unsupported": "Prime runtime unsupported; player adapter update required",
+    "prime_runtime_unsupported": "Prime runtime dependencies could not be validated; watching for a compatible runtime or adapter update",
     "prime_api_incompatible": "Prime Player API unsupported; player service update required",
     "prime_incompatible": "Prime Player compatibility unavailable; inspect player diagnostics",
 }
@@ -39,6 +39,14 @@ def recovery_message(adaptation):
     return RECOVERY_MESSAGES.get(
         adaptation.get("failure_category"), COMPATIBILITY_MESSAGES["prime_runtime_recovering"]
     )
+
+
+def require_runtime_compatible(health):
+    """Known incompatibility is not a network transition or an event refusal."""
+    adaptation = adaptation_status(health)
+    if adaptation and adaptation['state'] == 'contract_incompatible':
+        raise ExecutorError('prime_runtime_unsupported', COMPATIBILITY_MESSAGES['prime_runtime_unsupported'],
+                            retryable=False)
 
 
 def adaptation_status(health):
@@ -217,6 +225,7 @@ class PrimePlayerClient:
             raise ExecutorError("prime_api_incompatible", "Prime Player API 4 or newer is required", retryable=False)
         network = health.get("network", {})
         if network.get("enabled") and network.get("state") != "ready" and any(n in {"search", "broadcasts", "linear_catalog", "play", "resolve", "playback_status"} for n in capabilities):
+            require_runtime_compatible(health)
             raise ExecutorError("prime_network_recovering", COMPATIBILITY_MESSAGES["prime_network_recovering"])
         implemented = health.get("capabilities", [])
         compatibility = health.get("compatibility", {})

@@ -298,6 +298,45 @@ def test_network_recovery_is_not_runtime_incompatibility():
     assert error.value.code == "prime_network_recovering"
 
 
+async def test_known_incompatibility_does_not_wait_for_acquisition_timeout_or_switch_routes(tmp_path, monkeypatch):
+    c, w = network_rig(tmp_path)
+    original = w.player.health
+    async def incompatible():
+        health = await original()
+        health['network']['state'] = 'blocked'
+        health['compatibility']['adaptation'] = {'state': 'contract_incompatible'}
+        return health
+    monkeypatch.setattr(w.player, 'health', incompatible)
+    try:
+        request = payload()
+        report, _ = w.store.submit(request)
+        with pytest.raises(ExecutorError) as error:
+            await w.acquire_network_catalogue(report['token'], request)
+        assert error.value.code == 'prime_runtime_unsupported'
+        assert not w.player.calls and not w.player.transitions
+    finally:
+        await cleanup(c)
+
+
+@pytest.mark.parametrize('cause', ['prime_javascript_contracts_unresolved', 'prime_runtime_contracts_unresolved'])
+async def test_failed_network_operation_preserves_runtime_failure_cause(tmp_path, cause):
+    c, w = network_rig(tmp_path)
+    try:
+        request = payload()
+        report, _ = w.store.submit(request)
+        operation = {'operation_id': 'failed-startup', 'target_id': 'calgary'}
+        acquisition = {'operation': operation, 'policy_revision': w.network_policy.revision,
+                       'deadline_at': time.time() + 240, 'transitions': 1}
+        w.player.operations['failed-startup'] = {'state': 'failed', 'error': cause, 'failed_phase': 'starting_prime'}
+        with pytest.raises(ExecutorError) as error:
+            await w.network_transition(report['token'], acquisition, 'calgary')
+        assert error.value.code == 'prime_runtime_unsupported'
+        assert not error.value.retryable
+        assert not w.player.transitions
+    finally:
+        await cleanup(c)
+
+
 CITY_POLICY = {"enabled": True, "locations": [
     {"target_id": "toronto", "team_cities": ["Toronto", "Hamilton", "Ottawa"]},
     {"target_id": "montreal", "team_cities": ["Montréal"]},
