@@ -337,6 +337,54 @@ async def test_failed_network_operation_preserves_runtime_failure_cause(tmp_path
         await cleanup(c)
 
 
+async def test_runtime_failure_between_health_reads_cannot_dispatch_vpn_change(tmp_path, monkeypatch):
+    c, w = network_rig(tmp_path)
+    original = w.player.health
+    reads = 0
+    async def health():
+        nonlocal reads
+        reads += 1
+        result = await original()
+        if reads >= 2:
+            result['compatibility']['adaptation'] = {'state': 'contract_incompatible'}
+        return result
+    monkeypatch.setattr(w.player, 'health', health)
+    try:
+        request = payload()
+        report, _ = w.store.submit(request)
+        acquisition = {'operation': {'operation_id': 'new-op', 'target_id': 'calgary'},
+                       'policy_revision': w.network_policy.revision, 'deadline_at': time.time() + 240}
+        with pytest.raises(ExecutorError) as error:
+            await w.network_transition(report['token'], acquisition, 'calgary')
+        assert error.value.code == 'prime_runtime_unsupported'
+        assert not w.player.transitions
+    finally:
+        await cleanup(c)
+
+
+async def test_incompatible_acquisition_is_terminated_as_device_recovery(tmp_path, monkeypatch):
+    c, w = network_rig(tmp_path)
+    original = w.player.health
+    async def incompatible():
+        health = await original()
+        health['network']['state'] = 'blocked'
+        health['compatibility']['adaptation'] = {'state': 'contract_incompatible'}
+        return health
+    monkeypatch.setattr(w.player, 'health', incompatible)
+    try:
+        report, _ = w.store.submit(payload())
+        token = report['token']
+        await w.navigate(row(w, token))
+        final = w.store.report(token)
+        assert final['operation']['state'] == 'failed'
+        assert final['operation']['error']['code'] == 'prime_runtime_unsupported'
+        assert final['prime_player']['device_recovery'] is True
+        assert row(w, token)['cancel_requested'] == 1
+        assert not w.player.calls and not w.player.transitions
+    finally:
+        await cleanup(c)
+
+
 CITY_POLICY = {"enabled": True, "locations": [
     {"target_id": "toronto", "team_cities": ["Toronto", "Hamilton", "Ottawa"]},
     {"target_id": "montreal", "team_cities": ["Montréal"]},

@@ -95,6 +95,7 @@ class NetworkAcquisition:
                 # A status retry may cross a player restart. Acquire the current
                 # control receipt before submitting the original operation ID.
                 health = await self._network_read(token, acquisition, lambda: self.check_session(control=True))
+                require_runtime_compatible(health)
                 receipt = self.player.control_ownership(health)
                 if receipt.get("mode") != "automatic" or not receipt.get("acknowledged"):
                     raise ExecutorError("prime_ownership_unavailable", "Waiting for automatic device ownership")

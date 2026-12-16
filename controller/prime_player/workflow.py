@@ -292,6 +292,10 @@ class PrimePlaybackWorkflow(NetworkAcquisition, CatalogueChecks, PlaybackWorker)
                         self.store.write(db, token, report, next_check=time.time() + delay)
                 await self.database_call(persist_recovery)
             else:
+                if exc.code == 'prime_runtime_unsupported':
+                    # Persist the device-level classification before termination;
+                    # a crash between these writes must not penalize the event.
+                    await self.database_call(self.save_workflow, token, device_recovery=True)
                 await self.database_call(self.store.fail, token, exc)
         except Exception as exc:
             if is_database_busy(exc):
