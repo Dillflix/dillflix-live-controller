@@ -12,6 +12,7 @@ from ..planner import parse_time
 from .matching import selection_state
 from .search import choose_search
 from .linear import catalogue_capability, read_catalogue
+from .client import COMPATIBILITY_MESSAGES, require_runtime_compatible
 
 NETWORK_ERRORS = {
     "network_permission_required": "VPN setup requires Android and OpenVPN API consent",
@@ -90,9 +91,11 @@ class NetworkAcquisition:
             status = await self._network_read(token, acquisition, lambda: self.player.vpn_status(op["operation_id"]))
             await self.database_call(self._network_allowed, token, acquisition)
             if status["state"] == "not_found":
+                require_runtime_compatible(health)
                 # A status retry may cross a player restart. Acquire the current
                 # control receipt before submitting the original operation ID.
                 health = await self._network_read(token, acquisition, lambda: self.check_session(control=True))
+                require_runtime_compatible(health)
                 receipt = self.player.control_ownership(health)
                 if receipt.get("mode") != "automatic" or not receipt.get("acknowledged"):
                     raise ExecutorError("prime_ownership_unavailable", "Waiting for automatic device ownership")
@@ -122,6 +125,9 @@ class NetworkAcquisition:
                 await self.database_call(self._save_network, token, acquisition)
                 return latest
             elif status["state"] in {"failed", "cancelled"}:
+                if status.get('error') in {'prime_javascript_contracts_unresolved', 'prime_runtime_contracts_unresolved'}:
+                    raise ExecutorError('prime_runtime_unsupported', COMPATIBILITY_MESSAGES['prime_runtime_unsupported'],
+                                        retryable=False)
                 message = NETWORK_ERRORS.get(status.get("error"), "Prime network transition failed; inspect its operation status")
                 if status.get("failed_phase") == "starting_prime":
                     message = "Network connected, but Prime initialization did not complete"
@@ -155,6 +161,7 @@ class NetworkAcquisition:
                 health = await self.network_transition(token, acquisition, acquisition["operation"]["target_id"])
                 network = health["network"]
             if network.get("state") != "ready":
+                require_runtime_compatible(health)
                 # Startup/adoption already belongs to the player. Do not replace it.
                 await self.database_call(self.store.phase, token, "network_recovering")
                 await asyncio.sleep(2)

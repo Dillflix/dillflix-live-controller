@@ -172,7 +172,7 @@ class CatalogueChecks:
                     "session_id": health["session_id"],
                     "checked_at": datetime.now(UTC).isoformat(),
                     "next_probe_at": time.time() + min(60, adaptation["retry_after_seconds"])
-                    if adaptation["state"] in RECOVERING_ADAPTATION_STATES else None,
+                    if adaptation["state"] in RECOVERING_ADAPTATION_STATES | {'contract_incompatible'} else None,
                 }
             else:
                 device.pop("prime_runtime_adaptation", None)

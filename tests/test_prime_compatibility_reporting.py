@@ -132,6 +132,52 @@ async def test_new_version_label_alone_does_not_mean_unsupported():
     PrimePlayerClient.require(health, "search")
 
 
+@pytest.mark.parametrize('network_state', ['unknown', 'transitioning', 'blocked'])
+async def test_known_incompatibility_is_not_masked_by_network_recovery(network_state):
+    health = disable(await Player().health(), 'unvalidated')
+    health['network'] = {'enabled': True, 'state': network_state}
+    health['compatibility']['adaptation'] = {'state': 'contract_incompatible', 'reason': 'javascript_contracts_unresolved'}
+    with pytest.raises(ExecutorError) as error:
+        PrimePlayerClient.require(health, 'search')
+    assert error.value.code == 'prime_runtime_unsupported'
+    assert not error.value.retryable
+    # Diagnostic/control access must remain available to observe or cancel.
+    PrimePlayerClient.require(health, 'cancel')
+
+
+async def test_incompatible_runtime_pauses_selection_and_wakes_from_health_without_plan_edits(tmp_path, monkeypatch):
+    controller, workflow = rig(tmp_path)
+    _, item, intent = setup_selection(controller, monkeypatch)
+    healthy = await workflow.player.health()
+    failed = disable(healthy, 'unvalidated')
+    failed['compatibility']['adaptation'] = {'state': 'contract_incompatible', 'revision': 1}
+    try:
+        workflow.record_runtime_adaptation(failed)
+        with controller.db.transaction() as db:
+            device = controller.db.device(db)
+            assert device['prime_runtime_adaptation']['next_probe_at'] is not None
+            device['prime_runtime_adaptation']['next_probe_at'] = None
+            assert workflow.player_recovery_ready(db, device) is False
+            assert device['prime_runtime_adaptation']['next_probe_at'] is not None
+        for _ in range(3):
+            controller.stage_playback()
+        device, probe = saved(controller)
+        assert device['intent_version'] == intent
+        assert device['plan'] == [{'content_id': item['content_id']}]
+        assert not probe and not workflow.player.calls
+        with controller.db.snapshot() as db:
+            assert not db.execute('SELECT 1 FROM jobs').fetchone()
+        await workflow.probe_player_recovery()
+        with controller.db.transaction() as db:
+            assert workflow.player_recovery_ready(db, controller.db.device(db)) is True
+        controller.stage_playback()
+        _, probe = saved(controller)
+        assert probe['state'] == 'pending'
+        assert not workflow.player.calls
+    finally:
+        await cleanup(controller)
+
+
 @pytest.mark.parametrize("state", ["observing", "discovering", "validating", "backoff"])
 async def test_adapting_runtime_retries_only_unavailable_capabilities(state):
     health = disable(await Player().health(), "quarantined")
