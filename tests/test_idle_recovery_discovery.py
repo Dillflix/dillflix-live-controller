@@ -1,4 +1,5 @@
 """A stale idle nomination cannot block the discovery needed to replace it."""
+import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 
@@ -13,6 +14,7 @@ from test_prime_workflow import cleanup, rig, row
 
 
 async def playing_idle(controller, workflow):
+    workflow.loop = asyncio.get_running_loop()
     value = candidate('event')
     seed(controller, value)
     workflow.player = EventPlayer(value)
@@ -60,7 +62,7 @@ async def test_wrong_current_title_retires_stale_idle_attempt_then_resumes_paced
             assert device['recovery'] is None and device['playback_state'] == 'waiting'
             assert db.execute('SELECT state FROM jobs WHERE id=?', (job['id'],)).fetchone()[0] == 'cancelled'
             assert not db.execute("SELECT 1 FROM jobs WHERE state='pending'").fetchone()
-        controller.cancel_obsolete()
+        await asyncio.to_thread(controller.cancel_obsolete)
         assert controller.idle_context() is None  # Cancellation must settle first.
         workflow.player.cancel_ack = False
         with pytest.raises(ExecutorError, match='not confirmed'):
