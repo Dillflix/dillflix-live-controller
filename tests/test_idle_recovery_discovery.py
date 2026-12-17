@@ -63,7 +63,8 @@ async def test_wrong_current_title_retires_stale_idle_attempt_then_resumes_paced
         controller.cancel_obsolete()
         assert controller.idle_context() is None  # Cancellation must settle first.
         workflow.player.cancel_ack = False
-        await workflow.cancel_one(token)
+        with pytest.raises(ExecutorError, match='not confirmed'):
+            await workflow.cancel_one(token)
         assert controller.idle_context() is None
         workflow.player.cancel_ack = True
         await workflow.cancel_one(token)
