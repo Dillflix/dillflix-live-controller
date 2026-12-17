@@ -217,14 +217,24 @@ def choose(device, items, now, real_now):
     if selected is None:
         observed = device.get('observed') or {}
         current = next((item for item in items if item['content_id'] == observed.get('content_id')), None)
+        recovery = device.get('recovery') or {}
+        recovery_deadline = parse_time(recovery.get('retry_after'))
+        expired_hold = bool(
+            observed.get('verified') is not True
+            and recovery.get('content_id') == observed.get('content_id')
+            and recovery_deadline and real_now >= recovery_deadline
+        )
         if (current and device.get('automation') == 'active'
                 and not device.get('manual_control') and not device.get('input_handoff')
                 and device.get('playback_state') != 'failed'
+                and not expired_hold
                 and observed.get('request_id') and observed.get('content_id') == device.get('desired')
                 and retained_idle_identity(device, current, real_now, allow_refresh=True)):
             # Catalogue expiry cannot cancel an existing native event. A station
             # still needs its guide refreshed. Neither case permits another Play
-            # from the retained identity without new admission evidence.
+            # from the retained identity without new admission evidence. Once
+            # unverified playback exhausts its recovery grace, normal durable
+            # cancellation must release this hold so discovery can run again.
             return {'content_id': current['content_id'], 'manual': False, 'rule_id': None,
                     'selection_only': True, 'playback_origin': 'idle_sports',
                     'reason': ('Monitoring the current idle sports event' if current.get('kind') == 'event'

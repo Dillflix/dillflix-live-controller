@@ -82,8 +82,14 @@ that attempt and displays it as unverified until matching evidence returns. This
 does not authorize another Play or extend any timestamp. Eligible scheduled content,
 manual intent, disabled idle mode, withdrawn nominations and the actual TV slot
 boundary still take precedence. A refresh gap alone does not cancel playback.
-An explicitly failed attempt is not retained by that hold: the coordinator clears
-its stale recovery state so idle discovery can resume and nominate a fresh choice.
+An explicitly failed attempt is not retained by that hold. An unverified attempt
+with no fresh idle nomination also loses the hold when its existing recovery
+deadline expires. The coordinator queues cancellation of the old request and
+clears its stale selection/recovery state. Discovery remains blocked until that
+cancellation is acknowledged, then resumes under its normal retry pacing. This
+does not mark the event ended, replay it from expired evidence, or bypass manual
+control, active launches or network/runtime recovery. Fresh verified native
+playback can still continue when its catalogue entry expires or disappears.
 
 The controller validates positive rows, uses a separate
 `idle_sports_selection` model task, then rechecks intent, ownership, generation,

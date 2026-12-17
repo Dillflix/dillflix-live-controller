@@ -192,6 +192,24 @@ def test_invalid_legacy_idle_watch_plan_entry_cannot_bypass_nomination():
     assert decide(device, idle_items(items))["content_id"] == "idle-a"
 
 
+@pytest.mark.parametrize('kind', ['event', 'broadcast'])
+@pytest.mark.parametrize('boundary', [-1, 0, 1])
+@pytest.mark.parametrize('verified', [False, True])
+def test_stale_idle_hold_expires_at_recovery_deadline_only_without_verified_playback(kind, boundary, verified):
+    device, items = setup()
+    items = idle_items(items)
+    observe(device, verified=verified)
+    device['observed']['request_id'] = 'owned-request'
+    device['playback_state'] = 'verified' if verified else 'unverified'
+    device['idle_sports'].update(state='unavailable', expires_at=NOW.timestamp() - 60)
+    device['recovery'] = {'content_id': 'idle-a', 'retry_after': (NOW + timedelta(seconds=boundary)).isoformat()}
+    items[0].update(kind=kind, active=False, playable=False,
+                    lifecycle={'state': 'unknown', 'stale': True},
+                    expected_end_time=(NOW + timedelta(minutes=10)).isoformat())
+    result = decide(device, items)
+    assert result['content_id'] == ('idle-a' if verified or boundary > 0 else None)
+
+
 def fleet_setup(same_station=True):
     fleet = fleet_rig({"one": ["idle-a", "idle-b"], "two": ["idle-a", "idle-b"]}, plan=())
     fleet.db.execute("CREATE TABLE contents(id TEXT PRIMARY KEY, snapshot TEXT)")
