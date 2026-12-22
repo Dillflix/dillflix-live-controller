@@ -156,13 +156,18 @@ class PlaybackCoordinator(PlaybackRecovery):
                 and indexed[target]["playable"]
             )
             idle_retirement = bool(
-                not target and retry_due and previous_job
+                not target and previous_job and observed.get('request_id')
                 and observed.get('content_id') == d.get('desired')
-                and retained_idle_identity(d, indexed.get(d.get('desired'), {}), real, allow_refresh=True)
+                and d.get('preferences', {}).get('idle_sports_enabled')
+                and is_idle(indexed.get(d.get('desired'), {}))
+                and indexed[d['desired']]['lifecycle']['state'] not in {'ended', 'cancelled'}
+                and d['desired'] not in d.get('manual_completions', {})
             )
             if (idle_retirement and hasattr(self.playback, 'prepare_recovery')
-                    and not self.playback.prepare_recovery(
-                        db, observed.get('request_id'), parse_time(recovery['retry_after']), require_loss=True)):
+                    and (recovery.get('retry_after') and not retry_due
+                         or not self.playback.prepare_recovery(
+                             db, observed.get('request_id'), parse_time(recovery.get('retry_after'))
+                             or real - timedelta(seconds=self.settings.observation_ttl), require_loss=True))):
                 # No replacement plus expired catalogue proof is not a Stop
                 # request. Keep this attempt monitored while discovery retries.
                 d['reason'] = 'Programme guide unavailable; retaining playback while discovery retries'

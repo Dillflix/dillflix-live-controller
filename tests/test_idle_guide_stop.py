@@ -11,7 +11,8 @@ from test_prime_workflow import cleanup, rig, row
 
 
 @pytest.mark.parametrize('native_result', ['playing', 'unknown', 'timeout'])
-async def test_expired_idle_guide_cannot_stop_video_or_block_discovery(tmp_path, native_result):
+@pytest.mark.parametrize('nomination', ['retained', 'cleared'])
+async def test_expired_idle_guide_cannot_stop_video_or_block_discovery(tmp_path, native_result, nomination):
     controller, workflow = rig(tmp_path)
     try:
         value, job, token = await playing_idle(controller, workflow, 'linear_program')
@@ -44,6 +45,8 @@ async def test_expired_idle_guide_cannot_stop_video_or_block_discovery(tmp_path,
                 device = controller.db.device(db)
                 assert not device['observed']['verified']  # No fabricated programme proof.
                 device['recovery']['retry_after'] = (datetime.now(UTC) - timedelta(seconds=2)).isoformat()
+                if nomination == 'cleared':
+                    device['idle_sports'] = {'state': 'unavailable'}
                 device['idle_sports']['next_check_at'] = 0
                 controller.db.save_device(db, device)
             controller.stage_playback()
