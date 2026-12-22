@@ -155,6 +155,19 @@ class PlaybackCoordinator(PlaybackRecovery):
                 and (retry_due or d.get("retry_playback") == target)
                 and indexed[target]["playable"]
             )
+            idle_retirement = bool(
+                not target and retry_due and previous_job
+                and observed.get('content_id') == d.get('desired')
+                and retained_idle_identity(d, indexed.get(d.get('desired'), {}), real, allow_refresh=True)
+            )
+            if (idle_retirement and hasattr(self.playback, 'prepare_recovery')
+                    and not self.playback.prepare_recovery(
+                        db, observed.get('request_id'), parse_time(recovery['retry_after']), require_loss=True)):
+                # No replacement plus expired catalogue proof is not a Stop
+                # request. Keep this attempt monitored while discovery retries.
+                d['reason'] = 'Programme guide unavailable; retaining playback while discovery retries'
+                self.db.save_device(db, d)
+                return True
             if (
                 retry
                 and not handoff

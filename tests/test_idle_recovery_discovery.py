@@ -9,15 +9,15 @@ from controller.executor.models import ExecutorError
 from controller.idle_sports import candidate_id
 from controller.prime_player.catalogue import key
 from test_idle_sports_integration import candidate, seed, EventPlayer
-from test_idle_sports_renewal import expire_source
+from test_idle_sports_renewal import expire_source, player
 from test_prime_workflow import cleanup, rig, row
 
 
-async def playing_idle(controller, workflow):
+async def playing_idle(controller, workflow, kind='event'):
     workflow.loop = asyncio.get_running_loop()
-    value = candidate('event')
-    seed(controller, value)
-    workflow.player = EventPlayer(value)
+    value = candidate(kind)
+    request = seed(controller, value)
+    player(workflow, request, value)
     controller.stage_playback()
     with controller.db.snapshot() as db:
         probe = controller.db.meta(db, key(controller.device_id))
@@ -53,7 +53,7 @@ async def test_wrong_current_title_retires_stale_idle_attempt_then_resumes_paced
             device['recovery']['retry_after'] = (datetime.now(UTC) - timedelta(minutes=70)).isoformat()
             device['idle_sports']['next_check_at'] = 0
             controller.db.save_device(db, device)
-        assert controller.idle_context() is None
+        assert controller.idle_context() is not None  # Discovery need not destroy the old attempt first.
 
         controller.stage_playback()
         with controller.db.snapshot() as db:

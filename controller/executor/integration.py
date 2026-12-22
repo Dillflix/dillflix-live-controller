@@ -91,8 +91,8 @@ class IntegratedPlaybackAdapter:
                 else "unknown",
             }
 
-    def prepare_recovery(self, db, request_id, after):
-        return self.executor.prepare_recovery(db, request_id, after)
+    def prepare_recovery(self, db, request_id, after, *, require_loss=False):
+        return self.executor.prepare_recovery(db, request_id, after, require_loss=require_loss)
 
     def cancel(self, request_id):
         report = self.executor.store.by_request(request_id)

@@ -180,7 +180,8 @@ class IdleSports:
         device = self.db.device(db, self.device_id)
         if not device["preferences"].get("idle_sports_enabled", False):
             return None
-        if device["automation"] != "active" or self.entitlement_blocker(db, device, device_read=read_device):
+        if device["automation"] != "active" or self.entitlement_blocker(
+                db, device, device_read=read_device, allow_idle_uncertainty=True):
             return None
         now = datetime.now(UTC)
         previous = device.get("idle_sports") or {}
