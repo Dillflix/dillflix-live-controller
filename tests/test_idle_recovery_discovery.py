@@ -14,7 +14,9 @@ from test_prime_workflow import cleanup, rig, row
 
 
 async def playing_idle(controller, workflow, kind='event'):
-    workflow.loop = asyncio.get_running_loop()
+    # Setup explicitly runs the prepared catalogue probe below. Publishing the
+    # worker loop first also schedules that probe in the background, racing the
+    # test's next discovery-context check with an unintended second task.
     value = candidate(kind)
     request = seed(controller, value)
     player(workflow, request, value)
@@ -31,6 +33,7 @@ async def playing_idle(controller, workflow, kind='event'):
     token = report['token']
     await workflow.navigate(row(workflow, token))
     assert controller.receive_playback_report(job['id'], controller.playback.project(workflow.store.report(token)))
+    workflow.loop = asyncio.get_running_loop()
     return value, job, token
 
 
