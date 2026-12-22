@@ -183,7 +183,7 @@ class ContentStatus(Strict):
 class Cancellation(Strict):
     state: Literal["none", "requested", "acknowledged"]
     input_quiescent: bool
-    active_playback: Literal["stopped", "already_inactive", "unknown", "not_current"] = "unknown"
+    active_playback: Literal["stopped", "page_exited", "already_inactive", "unknown", "not_current"] = "unknown"
 
 
 class PlaybackReport(Strict):
@@ -208,7 +208,7 @@ class CancelResult(Strict):
     token: str | None
     through_intent_version: int | None
     input_quiescent: Literal[True]
-    active_playback: Literal["stopped", "already_inactive", "unknown", "not_current"]
+    active_playback: Literal["stopped", "page_exited", "already_inactive", "unknown", "not_current"]
     acknowledged_at: datetime
 
 

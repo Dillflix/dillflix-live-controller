@@ -502,7 +502,7 @@ Taking control records a durable `input_handoff` fence and sets the session's `i
 
 With `PLAYBACK_ADAPTER=prime-player`, automatic operations include the service's current automatic ownership envelope. A durable cancellation fence rejects late controller results. If a request is interrupted, an out-of-band service cancellation interrupts the remote operation before the local mutation lock is released. Scoped stop is dispatched at most once; uncertain delivery is fenced and retained as unknown, never replayed as another Back action. The manual gateway then obtains its own acknowledged receipt before wake, keys or text. Release drains input and acknowledges automatic ownership before resuming the planner. Physical remotes remain external actors.
 
-Native stop confirmation is separate from input quiescence. The Cancel response reports `stopped`, `already_inactive`, `not_current`, or `unknown`; page exit alone remains unknown. Current playback verification uses the saved service session, attempt, resolved title ID and original observation age. The optional text LLM chooses among eligible labels; it does not establish playback state.
+Native stop confirmation is separate from input quiescence. The Cancel response reports `stopped`, `page_exited`, `already_inactive`, `not_current`, or `unknown`. A matching Stop receipt's confirmed page exit is retained as `page_exited` even without a native stop event; it does not complete the sporting event or establish native player idleness for another launch. Current playback verification uses the saved service session, attempt, resolved title ID and original observation age. The optional text LLM chooses among eligible labels; it does not establish playback state.
 
 ## League discovery
 

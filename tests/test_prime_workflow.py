@@ -8,7 +8,7 @@ import pytest
 from playback_fixtures import confirm_catalogue_entitlement, payload, settings
 from test_prime_matching import GTI, results, tile
 
-from controller.executor.models import CancelRequest, ExecutorError, PlaybackReport
+from controller.executor.models import CancelRequest, CancelResult, ExecutorError, PlaybackReport
 from controller.prime_player.client import PrimePlayerClient
 from controller.service import Controller
 
@@ -165,6 +165,7 @@ class Player:
         self.calls.append(("stop", attempt_id))
         return {
             "stopped": self.stop_confirmed,
+            "receipt": "stop-receipt",
             "page_exited": True,
             "stop_requested": True,
             "session_id": session_id,
@@ -478,13 +479,62 @@ async def test_page_exit_does_not_claim_native_stop_or_event_completion(tmp_path
         assert report["cancellation"] == {
             "state": "acknowledged",
             "input_quiescent": True,
-            "active_playback": "unknown",
+            "active_playback": "page_exited",
         }
+        PlaybackReport.model_validate(report)
+        result = await workflow.cancel(CancelRequest(device_id="living-room", token=token))
+        CancelResult.model_validate(result)
+        assert result["active_playback"] == "page_exited"
         assert report["content_status"]["effective_state"] != "ended"
         await workflow.cancel_one(token)
         assert [c[0] for c in workflow.player.calls].count("stop") == 1
     finally:
         await cleanup(controller)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("session_id", "other-session"), ("attempt_id", "other-attempt"),
+    ("receipt", None), ("stop_requested", False), ("page_exited", False),
+])
+async def test_incomplete_or_unmatched_stop_exit_remains_unknown(tmp_path, field, value):
+    controller, workflow = rig(tmp_path)
+    try:
+        token = await launch(workflow)
+        original = workflow.player.stop_attempt
+        workflow.player.stop_confirmed = None
+
+        async def incomplete(*args):
+            return {**await original(*args), field: value}
+
+        workflow.player.stop_attempt = incomplete
+        workflow.store.request_cancel(CancelRequest(device_id="living-room", token=token))
+        await workflow.cancel_one(token)
+        assert workflow.store.report(token)["cancellation"]["active_playback"] == "unknown"
+    finally:
+        await cleanup(controller)
+
+
+async def test_saved_page_exit_survives_restart_before_cancel_acknowledgement(tmp_path):
+    controller, workflow = rig(tmp_path)
+    token = await launch(workflow)
+    player = workflow.player
+    workflow.store.request_cancel(CancelRequest(device_id="living-room", token=token))
+    workflow.save_cancellation(token, stop_dispatched=True, stop_result={
+        "stopped": None, "page_exited": True, "stop_requested": True,
+        "receipt": "saved-stop", "session_id": player.session, "attempt_id": player.attempt_id,
+    })
+    await cleanup(controller)
+    restored = Controller(controller.settings)
+    restored.executor.player = player
+    try:
+        restored.executor.recover()
+        await restored.executor.cancel_one(token)
+        report = restored.executor.store.report(token)
+        assert report["cancellation"]["active_playback"] == "page_exited"
+        assert not any(c[0] == "stop" for c in player.calls)
+        assert [c[0] for c in player.calls].count("cancel") == 1
+    finally:
+        await cleanup(restored)
 
 
 async def test_transport_matches_service_wire_and_never_retries_mutations():
