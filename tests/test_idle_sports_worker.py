@@ -113,7 +113,7 @@ class Worker(idle.IdleSports):
     async def playback_work(self, function, *args):
         return function(*args)
 
-    def entitlement_blocker(self, db, device, *, device_read=True):
+    def entitlement_blocker(self, db, device, *, device_read=True, allow_idle_uncertainty=False):
         return bool(device.get("manual_control") or device.get("input_handoff") or device.get("player_recovery")
                     or device.get("playback_state") in {"navigating", "unverified"}
                     or device_read and self.executor.input_lock.locked())
