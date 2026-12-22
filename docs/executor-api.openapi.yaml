@@ -105,7 +105,7 @@ paths:
       operationId: cancelPlayback
       summary: Cancel navigation and stop owned active playback, or fence a device for manual control
       description: Persist cancellation before draining input. A 200 response acknowledges input quiescence. active_playback
-        separately reports stopped, already_inactive, not_current or unknown. Page exit alone is unknown. Unconfirmed
+        separately reports stopped, page_exited, already_inactive, not_current or unknown. Page exit is distinct from native stop. Unconfirmed
         barriers remain durable obligations and return 503. Stops are scoped and never replayed after uncertain
         delivery.
       requestBody:
@@ -167,6 +167,7 @@ components:
           default: unknown
           enum:
           - stopped
+          - page_exited
           - already_inactive
           - unknown
           - not_current
@@ -717,6 +718,7 @@ components:
         active_playback:
           enum:
           - stopped
+          - page_exited
           - already_inactive
           - unknown
           - not_current

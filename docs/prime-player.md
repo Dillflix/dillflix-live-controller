@@ -203,9 +203,10 @@ For an explicit cancellation of an owned launch, the controller calls `stop(sess
 | Cancel `active_playback` | Meaning |
 | --- | --- |
 | `stopped` | Service confirmed a matching native stopped/ended event for this attempt |
+| `page_exited` | Matching Stop receipt confirms leaving the playback page; native stopping was not separately confirmed |
 | `already_inactive` | This controller token never acquired the device |
 | `not_current` | The token no longer controls this service lifetime/attempt; unrelated playback was left alone |
-| `unknown` | Input is quiescent, but playback inactivity was not proved; page exit alone has this result |
+| `unknown` | Input is quiescent, but neither playback-page exit nor native stopping was confirmed |
 
 A 200 response confirms `input_quiescent=true`; it does **not** imply `active_playback=stopped`. An unacknowledged input barrier stays pending and returns an error, preserving the cleanup obligation. Read the token's `prime_player.stop_result` / `stop_error` for detail. None of these states proves the sporting event ended.
 

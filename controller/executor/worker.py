@@ -142,7 +142,7 @@ class PlaybackWorker:
                             if self.store.get_row(db, t)["request"] is not None
                         }
                         active_playback = next(
-                            (s for s in ("unknown", "stopped", "not_current") if s in outcomes),
+                            (s for s in ("unknown", "page_exited", "stopped", "not_current") if s in outcomes),
                             "already_inactive",
                         )
                     return pending, active_playback

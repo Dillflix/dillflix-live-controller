@@ -1069,6 +1069,18 @@ class PrimePlaybackWorkflow(NetworkAcquisition, CatalogueChecks, PlaybackWorker)
         await self.database_call(self.save_cancellation, token, cancellation_receipt=acknowledged)
         return acknowledged
 
+    @staticmethod
+    def cancellation_outcome(result, session_id, attempt_id):
+        if result.get("session_id") == session_id and result.get("attempt_id") == attempt_id:
+            if result.get("stopped") is True:
+                return "stopped"
+            if (result.get("page_exited") is True and result.get("stop_requested") is True
+                    and isinstance(result.get("receipt"), str) and result["receipt"]):
+                return "page_exited"
+        if result.get("reason") == "attempt_not_current":
+            return "not_current"
+        return "unknown"
+
     @correlated
     async def cancel_one(self, token):
         async with self.input_lock:
@@ -1115,23 +1127,11 @@ class PrimePlaybackWorkflow(NetworkAcquisition, CatalogueChecks, PlaybackWorker)
                             await self.interrupt(token, force=True)
                         else:
                             await self.database_call(self.save_cancellation, token, stop_result=result)
-                            if result.get("stopped") is True and (
-                                result.get("session_id") == workflow["session_id"]
-                                and result.get("attempt_id") == attempt
-                            ):
-                                active = "stopped"
-                            elif result.get("reason") == "attempt_not_current":
-                                active = "not_current"
+                            active = self.cancellation_outcome(result, workflow["session_id"], attempt)
                     else:
                         result = workflow.get("stop_result") or {}
-                        if result.get("stopped") is True and (
-                            result.get("session_id") == workflow["session_id"]
-                            and result.get("attempt_id") == attempt
-                        ):
-                            active = "stopped"
-                        elif result.get("reason") == "attempt_not_current":
-                            active = "not_current"
-                        else:
+                        active = self.cancellation_outcome(result, workflow["session_id"], attempt)
+                        if active == "unknown":
                             # Recover uncertain stop by fencing input, not replaying
                             # stop. A native stop confirmation remains unknown.
                             await self.interrupt(token, force=True)
