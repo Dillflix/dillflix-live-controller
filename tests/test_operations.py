@@ -7,10 +7,12 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 from test_controller import command, overview
 from test_playback import jobs
 
 from controller import ops
+from controller.api import create_app
 from controller.config import Settings
 from controller.database import Database
 from controller.models import AutomationUpdate
@@ -129,16 +131,20 @@ async def test_restore_round_trip_preserves_configuration_history_and_starts_pau
         await restored.stop()
 
 
-async def test_replace_saves_rollback_and_fences_the_newer_target_intent(rig, tmp_path):
-    c, s, settings = rig
-    command(c, {"type": "play_now", "content_id": "demo:golf"})
-    s.tick()
+def test_replace_saves_rollback_and_fences_the_newer_target_intent(tmp_path):
+    settings = Settings(database=str(tmp_path / "controller.sqlite"), simulation_delay=0)
+    app = create_app(settings, start_workers=False)
     source = tmp_path / "old.sqlite3"
-    ops.backup(settings.database, source)
-    command(c, {"type": "play_now", "content_id": "demo:lions"})
-    s.tick()
-    newer = overview(c)["device"]
-    await s.stop()
+    with TestClient(app) as c:
+        s = app.state.controller
+        command(c, {"type": "play_now", "content_id": "demo:golf"})
+        s.tick()
+        ops.backup(settings.database, source)
+        command(c, {"type": "play_now", "content_id": "demo:lions"})
+        s.tick()
+        newer = overview(c)["device"]
+    # Offline restore requires the entire application to stop, including the
+    # manual-control monitor started even when planner workers are disabled.
     result = ops.restore(source, settings.database, replace=True)
     with ops.readonly(result["rollback_backup"]) as db:
         assert Database.device(db) == newer
