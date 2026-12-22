@@ -1028,6 +1028,10 @@ class PrimePlaybackWorkflow(NetworkAcquisition, CatalogueChecks, PlaybackWorker)
             # A resumed result may arrive between the coordinator's observation
             # read and this staging transaction. Let the next tick adopt it.
             if require_loss:
+                # A replaced service session cannot resume this bound attempt.
+                # Cancellation already refuses to Stop a different session.
+                if (report['observation_status'].get('error') or {}).get('code') == 'prime_session_changed':
+                    return True
                 native = (report.get('prime_player') or {}).get('native_monitor') or {}
                 native_checked = parse_time(native.get('checked_at'))
                 return bool(native.get('loss_confirmed') and native_checked

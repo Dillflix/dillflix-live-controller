@@ -94,3 +94,26 @@ async def test_confirmed_native_failure_still_retires_idle_after_grace(tmp_path,
         assert len([c for c in workflow.player.calls if c[0] == 'stop']) == 1
     finally:
         await cleanup(controller)
+
+
+async def test_replaced_session_retires_old_idle_attempt_without_stopping_new_session(tmp_path):
+    controller, workflow = rig(tmp_path)
+    try:
+        value, job, token = await playing_idle(controller, workflow, 'linear_program')
+        expire_source(controller, value['candidate_id'])
+        controller.expire_idle_rows()
+        workflow.player.session = 'replacement-session'
+        await workflow.monitor(row(workflow, token))
+        controller.refresh_playback_observation()
+        with controller.db.transaction() as db:
+            device = controller.db.device(db)
+            device['recovery']['retry_after'] = (datetime.now(UTC) - timedelta(seconds=2)).isoformat()
+            controller.db.save_device(db, device)
+        controller.stage_playback()
+        await asyncio.to_thread(controller.cancel_obsolete)
+        assert row(workflow, token)['cancel_requested'] == 1
+        await workflow.cancel_one(token)
+        assert row(workflow, token)['cancel_requested'] == 2
+        assert not any(c[0] == 'stop' for c in workflow.player.calls)
+    finally:
+        await cleanup(controller)
