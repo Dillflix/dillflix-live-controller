@@ -187,7 +187,7 @@ class EntitlementChecks:
         return self.mutate(device_id, command.command_id, command.expected_revision,
                            command.model_dump(), apply)
 
-    def entitlement_blocker(self, db, device, *, device_read=True):
+    def entitlement_blocker(self, db, device, *, device_read=True, allow_idle_uncertainty=False):
         """Routine monitoring owns device I/O, not matching already fetched data."""
         workflow = self.executor
         if not workflow or workflow.stopping:
@@ -200,12 +200,23 @@ class EntitlementChecks:
             if device.get(field):
                 return reason
         recovery = device.get("recovery") or {}
+        observed = device.get('observed') or {}
+        idle_uncertainty = bool(
+            allow_idle_uncertainty and str(device.get('desired', '')).startswith('prime_idle:')
+            and observed.get('content_id') == device.get('desired')
+            and db.execute("SELECT 1 FROM executor_jobs j JOIN executor_devices d "
+                           "ON d.device_id=j.device_id AND d.current_token=j.token "
+                           "WHERE j.request_id=? AND j.device_id=? AND j.intent=? "
+                           "AND j.state='playing_verified' AND j.cancel_requested=0 AND j.retired_at IS NULL",
+                           (observed.get('request_id'), device['id'], device['intent_version'])).fetchone()
+        )
         # Retained retry history is not active device work. It can outlive the
         # old assignment, or remain during the stable-playback observation window.
         current = {device.get("desired"), (device.get("observed") or {}).get("content_id")} - {None}
-        if recovery.get("since") and recovery.get("content_id") in current:
+        if not idle_uncertainty and recovery.get("since") and recovery.get("content_id") in current:
             return "Playback recovery is in progress"
-        if device.get("playback_state") in {"navigating", "unverified"}:
+        if device.get("playback_state") == 'navigating' or (
+                device.get('playback_state') == 'unverified' and not idle_uncertainty):
             return "Waiting for playback to become stable"
         if device.get("prime_network", {}).get("state") == "transitioning":
             return "Network location is changing"

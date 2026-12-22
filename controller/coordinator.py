@@ -155,13 +155,32 @@ class PlaybackCoordinator(PlaybackRecovery):
                 and (retry_due or d.get("retry_playback") == target)
                 and indexed[target]["playable"]
             )
+            idle_retirement = bool(
+                not target and previous_job and observed.get('request_id')
+                and observed.get('content_id') == d.get('desired')
+                and d.get('preferences', {}).get('idle_sports_enabled')
+                and is_idle(indexed.get(d.get('desired'), {}))
+                and indexed[d['desired']]['lifecycle']['state'] not in {'ended', 'cancelled'}
+                and d['desired'] not in d.get('manual_completions', {})
+            )
+            if (idle_retirement and hasattr(self.playback, 'prepare_recovery')
+                    and (recovery.get('retry_after') and not retry_due
+                         or not self.playback.prepare_recovery(
+                             db, observed.get('request_id'), parse_time(recovery.get('retry_after'))
+                             or real - timedelta(seconds=self.settings.observation_ttl), require_loss=True))):
+                # No replacement plus expired catalogue proof is not a Stop
+                # request. Keep this attempt monitored while discovery retries.
+                d['reason'] = 'Programme guide unavailable; retaining playback while discovery retries'
+                self.db.save_device(db, d)
+                return True
             if (
                 retry
                 and not handoff
                 and d.get("retry_playback") != target
                 and hasattr(self.playback, "prepare_recovery")
                 and not self.playback.prepare_recovery(
-                    db, observed.get("request_id"), parse_time(recovery["retry_after"])
+                    db, observed.get("request_id"), parse_time(recovery["retry_after"]),
+                    require_loss=is_idle(indexed.get(target, {})),
                 )
             ):
                 d["reason"] = "Rechecking the current playback attempt before recovery"

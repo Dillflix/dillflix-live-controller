@@ -592,7 +592,8 @@ class PrimePlaybackWorkflow(NetworkAcquisition, CatalogueChecks, PlaybackWorker)
             until = airing_valid_until(workflow['selected'], now)
             # Leave time for the read itself. A fixed 30-second sleep can
             # outlive guide evidence that was already old on receipt.
-            delay = min(delay, max(1, (until - now).total_seconds() / 2) if until else 1)
+            if until:
+                delay = min(delay, max(1, (until - now).total_seconds() / 2))
         return delay
 
     def record_launch(self, token, outcome):
@@ -653,7 +654,7 @@ class PrimePlaybackWorkflow(NetworkAcquisition, CatalogueChecks, PlaybackWorker)
                 next_check=time.time() + self.monitor_delay(json.loads(row['request']), workflow, now),
             )
 
-    def record_status(self, token, status):
+    def record_status(self, token, status, *, guide_error=None):
         now = datetime.now(UTC)
         with self.db.transaction() as db:
             row = self.store.allowed(db, token)
@@ -686,6 +687,15 @@ class PrimePlaybackWorkflow(NetworkAcquisition, CatalogueChecks, PlaybackWorker)
                     fresh = 0 <= (now - observed).total_seconds() < self.settings.observation_ttl
             except (ValueError, TypeError, KeyError, OverflowError):
                 pass
+            # Programme identity and actual playback loss are different facts.
+            # Only a fresh, attempt-bound negative sample permits automatic idle
+            # retirement; a guide timeout or unknown native result does not.
+            workflow['native_monitor'] = {
+                'checked_at': now.isoformat(),
+                'loss_confirmed': bool(fresh and not status.get('error')
+                                       and status.get('state') in {'not_current', 'stopped', 'ended', 'paused', 'buffering'}),
+            }
+            workflow['guide_monitor'] = {'checked_at': now.isoformat(), 'error': guide_error}
             device = self.db.device(db, row["device_id"])
             owner = db.execute(
                 "SELECT current_token FROM executor_devices WHERE device_id=?", (row["device_id"],)
@@ -711,6 +721,7 @@ class PrimePlaybackWorkflow(NetworkAcquisition, CatalogueChecks, PlaybackWorker)
                 return False
             verified = bool(
                 fresh
+                and not guide_error
                 and (not is_linear(json.loads(row["request"])) or airing_valid_until(workflow["selected"], now))
                 and launch.get("state") == "playing"
                 and launch.get("evidence", {}).get("resolution", {}).get("playbackClass") == "live_watch_now"
@@ -759,6 +770,7 @@ class PrimePlaybackWorkflow(NetworkAcquisition, CatalogueChecks, PlaybackWorker)
                 else (
                     str(status.get("error"))[:500]
                     if status.get("error")
+                    else guide_error['message'] if guide_error
                     else "Prime playback evidence is stale"
                     if not fresh
                     else "Prime playback is not verified: " + str(status.get("state", "unknown"))
@@ -927,13 +939,22 @@ class PrimePlaybackWorkflow(NetworkAcquisition, CatalogueChecks, PlaybackWorker)
             workflow = await self.database_call(lambda: self.store.report(token)["prime_player"])
             request = json.loads(row["request"])
             await self.revalidate_identity(token, request, workflow)
-            await self.refresh_linear_airing(token, request, workflow)
+            guide_error = None
+            try:
+                await self.refresh_linear_airing(token, request, workflow)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                if is_database_busy(exc):
+                    raise
+                guide_error = (exc.detail() if isinstance(exc, ExecutorError) else
+                               ExecutorError('prime_linear_airing_unverified', 'Guide unavailable').detail())
             await self.check_session(workflow["session_id"], capabilities=("playback_status",))
             async with self.input_lock:
                 # A station guide read can exceed observation_ttl. Take the
                 # playback sample last. Native events need no guide read.
                 status = await self.player.status(workflow["attempt_id"], self.config.prime_status_timeout)
-            await self.database_call(lambda: self.record_status(token, status))
+            await self.database_call(lambda: self.record_status(token, status, guide_error=guide_error))
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -986,7 +1007,7 @@ class PrimePlaybackWorkflow(NetworkAcquisition, CatalogueChecks, PlaybackWorker)
             report.setdefault("prime_player", {}).update(fields)
             self.store.write(db, token, report)
 
-    def prepare_recovery(self, db, request_id, after):
+    def prepare_recovery(self, db, request_id, after, *, require_loss=False):
         """Require a completed read-only check before replacing the old attempt.
 
         Called in the coordinator's staging transaction. Queue the check on the
@@ -1006,6 +1027,17 @@ class PrimePlaybackWorkflow(NetworkAcquisition, CatalogueChecks, PlaybackWorker)
         if recent and checked >= after and not in_flight:
             # A resumed result may arrive between the coordinator's observation
             # read and this staging transaction. Let the next tick adopt it.
+            if require_loss:
+                # A replaced service session cannot resume this bound attempt.
+                # Cancellation already refuses to Stop a different session.
+                if (report['observation_status'].get('error') or {}).get('code') == 'prime_session_changed':
+                    return True
+                native = (report.get('prime_player') or {}).get('native_monitor') or {}
+                native_checked = parse_time(native.get('checked_at'))
+                return bool(native.get('loss_confirmed') and native_checked
+                            and (report['observation_status'].get('error') or {}).get('code')
+                            == 'prime_playback_unverified'
+                            and native_checked >= checked - timedelta(seconds=1))
             return not bool((report.get("observation") or {}).get("verified"))
         if not in_flight:
             db.execute("UPDATE executor_jobs SET next_check=0 WHERE token=?", (row["token"],))
