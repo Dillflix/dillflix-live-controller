@@ -108,3 +108,19 @@ Ordinary Teamarr feed imports, health and entitlement queues remain independent.
 Idle rows have source-specific lifecycle/entitlement projections and never enter
 Teamarr status lookups. Slot boundaries expire evidence; only native confirmed
 EVENT completion or a manual completion can establish a sporting event's end.
+# Catalogue failure and existing playback
+
+A failed guide renewal withdraws programme verification, not permission for
+existing video to continue. Monitoring still samples the bound playback attempt
+after the guide failure. Automatic idle recovery or retirement requires a fresh
+native observation of stopped, ended, different, paused or buffering playback
+after its recovery grace; a playing, unknown or timed-out sample cannot authorize
+that mutation. Explicit user actions, confirmed completion and selection of a
+replacement retain their existing behavior.
+
+Read-only idle discovery may run while that existing attempt is unverified. It
+still yields to manual ownership, network/runtime recovery, pending launches,
+cancellations and active device I/O. This avoids requiring cancellation merely
+to obtain the catalogue evidence needed for the next decision. Retained playback
+does not renew the old programme's guide evidence or authorize another Play.
+

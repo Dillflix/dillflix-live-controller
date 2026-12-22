@@ -693,7 +693,7 @@ class PrimePlaybackWorkflow(NetworkAcquisition, CatalogueChecks, PlaybackWorker)
             workflow['native_monitor'] = {
                 'checked_at': now.isoformat(),
                 'loss_confirmed': bool(fresh and not status.get('error')
-                                       and status.get('state') in {'not_current', 'stopped', 'ended'}),
+                                       and status.get('state') in {'not_current', 'stopped', 'ended', 'paused', 'buffering'}),
             }
             workflow['guide_monitor'] = {'checked_at': now.isoformat(), 'error': guide_error}
             device = self.db.device(db, row["device_id"])

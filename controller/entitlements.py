@@ -204,9 +204,11 @@ class EntitlementChecks:
         idle_uncertainty = bool(
             allow_idle_uncertainty and str(device.get('desired', '')).startswith('prime_idle:')
             and observed.get('content_id') == device.get('desired')
-            and db.execute("SELECT 1 FROM executor_jobs WHERE request_id=? AND device_id=? "
-                           "AND state='playing_verified' AND cancel_requested=0",
-                           (observed.get('request_id'), device['id'])).fetchone()
+            and db.execute("SELECT 1 FROM executor_jobs j JOIN executor_devices d "
+                           "ON d.device_id=j.device_id AND d.current_token=j.token "
+                           "WHERE j.request_id=? AND j.device_id=? AND j.intent=? "
+                           "AND j.state='playing_verified' AND j.cancel_requested=0 AND j.retired_at IS NULL",
+                           (observed.get('request_id'), device['id'], device['intent_version'])).fetchone()
         )
         # Retained retry history is not active device work. It can outlive the
         # old assignment, or remain during the stable-playback observation window.

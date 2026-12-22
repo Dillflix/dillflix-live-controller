@@ -63,3 +63,34 @@ async def test_expired_idle_guide_cannot_stop_video_or_block_discovery(tmp_path,
         assert len([c for c in workflow.player.calls if c[0] == 'play']) == 1
     finally:
         await cleanup(controller)
+
+
+@pytest.mark.parametrize('native_result', ['not_current', 'stopped', 'buffering'])
+async def test_confirmed_native_failure_still_retires_idle_after_grace(tmp_path, native_result):
+    controller, workflow = rig(tmp_path)
+    try:
+        value, job, token = await playing_idle(controller, workflow, 'linear_program')
+        old = expire_source(controller, value['candidate_id'])
+        controller.expire_idle_rows()
+        saved = workflow.store.report(token)['prime_player']
+        saved['selected']['linear_airing']['observed_at'] = old
+        workflow.save_workflow(token, selected=saved['selected'])
+
+        async def failed_guide(*args, **kwargs):
+            raise ExecutorError('prime_linear_catalog_timeout', 'Guide timed out')
+
+        workflow.player.rpc = failed_guide
+        workflow.player.state = native_result
+        await workflow.monitor(row(workflow, token))
+        controller.refresh_playback_observation()
+        with controller.db.transaction() as db:
+            device = controller.db.device(db)
+            device['recovery']['retry_after'] = (datetime.now(UTC) - timedelta(seconds=2)).isoformat()
+            controller.db.save_device(db, device)
+        controller.stage_playback()
+        await asyncio.to_thread(controller.cancel_obsolete)
+        assert row(workflow, token)['cancel_requested'] == 1
+        await workflow.cancel_one(token)
+        assert len([c for c in workflow.player.calls if c[0] == 'stop']) == 1
+    finally:
+        await cleanup(controller)

@@ -179,7 +179,8 @@ class PlaybackCoordinator(PlaybackRecovery):
                 and d.get("retry_playback") != target
                 and hasattr(self.playback, "prepare_recovery")
                 and not self.playback.prepare_recovery(
-                    db, observed.get("request_id"), parse_time(recovery["retry_after"])
+                    db, observed.get("request_id"), parse_time(recovery["retry_after"]),
+                    require_loss=is_idle(indexed.get(target, {})),
                 )
             ):
                 d["reason"] = "Rechecking the current playback attempt before recovery"
