@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 from .current_playback import current_playback
 from .planner import parse_time
-from .prime_player.client import RECOVERING_ADAPTATION_STATES
+from .prime_player.client import BLOCKED_ADAPTATION_STATES, RECOVERING_ADAPTATION_STATES
 
 LEASE_SECONDS = 5
 HEADLINES = {
@@ -206,7 +206,7 @@ def broadcast_overlay(service, device_id, *, now=None):
                                     or network_state == "recovering" or adaptation_state == "backoff"
                                     or purpose == "recovery")
                     preparing = network_state == "transitioning" or adaptation_state in RECOVERING_ADAPTATION_STATES
-                    state = "standby" if adaptation_state == "contract_incompatible" else (
+                    state = "standby" if adaptation_state in BLOCKED_ADAPTATION_STATES else (
                         "recovering" if recovery else "switching" if job else "recovering" if preparing else "waiting"
                     )
                     if job:

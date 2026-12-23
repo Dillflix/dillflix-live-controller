@@ -295,6 +295,7 @@ def test_completed_target_cannot_hide_or_be_advertised_while_coordinator_catches
 @pytest.mark.parametrize("runtime_state,expected", [
     ("observing", "recovering"), ("discovering", "recovering"),
     ("validating", "recovering"), ("backoff", "recovering"),
+    ("analyzing", "recovering"), ("analysis_failed", "standby"),
     ("contract_incompatible", "standby"), ("ready", "waiting"),
 ])
 def test_runtime_adaptation_without_managed_network_has_public_state(rig, runtime_state, expected):

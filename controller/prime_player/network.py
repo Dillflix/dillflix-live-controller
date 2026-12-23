@@ -12,7 +12,7 @@ from ..planner import parse_time
 from .matching import selection_state
 from .search import choose_search
 from .linear import catalogue_capability, read_catalogue
-from .client import COMPATIBILITY_MESSAGES, require_runtime_compatible
+from .client import ANALYSIS_FAILED_MESSAGE, ANALYSIS_PENDING_MESSAGE, COMPATIBILITY_MESSAGES, require_runtime_compatible
 
 NETWORK_ERRORS = {
     "network_permission_required": "VPN setup requires Android and OpenVPN API consent",
@@ -125,6 +125,15 @@ class NetworkAcquisition:
                 await self.database_call(self._save_network, token, acquisition)
                 return latest
             elif status["state"] in {"failed", "cancelled"}:
+                if status.get('error') == 'prime_javascript_analysis_pending':
+                    # The operation is terminal, but the player still owns its
+                    # independently progressing analysis. Resume from fresh
+                    # health rather than polling this failed operation forever.
+                    acquisition.update(operation=None, last_operation=op)
+                    await self.database_call(self._save_network, token, acquisition)
+                    raise ExecutorError('prime_runtime_recovering', ANALYSIS_PENDING_MESSAGE)
+                if status.get('error') == 'prime_javascript_analysis_failed':
+                    raise ExecutorError('prime_runtime_unsupported', ANALYSIS_FAILED_MESSAGE, retryable=False)
                 if status.get('error') in {'prime_javascript_contracts_unresolved', 'prime_runtime_contracts_unresolved'}:
                     raise ExecutorError('prime_runtime_unsupported', COMPATIBILITY_MESSAGES['prime_runtime_unsupported'],
                                         retryable=False)

@@ -27,7 +27,10 @@ COMPATIBILITY_MESSAGES = {
     "prime_api_incompatible": "Prime Player API unsupported; player service update required",
     "prime_incompatible": "Prime Player compatibility unavailable; inspect player diagnostics",
 }
-RECOVERING_ADAPTATION_STATES = frozenset({"observing", "discovering", "validating", "backoff"})
+RECOVERING_ADAPTATION_STATES = frozenset({"observing", "discovering", "analyzing", "validating", "backoff"})
+BLOCKED_ADAPTATION_STATES = frozenset({"contract_incompatible", "analysis_failed"})
+ANALYSIS_PENDING_MESSAGE = "Prime runtime analysis is in progress; watch plan retained"
+ANALYSIS_FAILED_MESSAGE = "Prime runtime analysis exhausted its recovery budget; waiting for a changed runtime or adapter"
 RECOVERY_MESSAGES = {
     "acquisition": "Prime runtime resource download failed; automatic retry scheduled; watch plan retained",
     "packaging": "Prime runtime resource packaging could not be validated; automatic retry scheduled; watch plan retained",
@@ -36,16 +39,26 @@ RECOVERY_MESSAGES = {
 
 
 def recovery_message(adaptation):
+    if adaptation.get("state") == "analyzing":
+        return ANALYSIS_PENDING_MESSAGE
     return RECOVERY_MESSAGES.get(
         adaptation.get("failure_category"), COMPATIBILITY_MESSAGES["prime_runtime_recovering"]
     )
 
 
+def blocked_runtime_message(adaptation):
+    if adaptation.get("state") == "analysis_failed":
+        return ANALYSIS_FAILED_MESSAGE
+    return COMPATIBILITY_MESSAGES["prime_runtime_unsupported"]
+
+
 def require_runtime_compatible(health):
-    """Known incompatibility is not a network transition or an event refusal."""
+    """Runtime analysis/failure is not a network transition or an event refusal."""
     adaptation = adaptation_status(health)
-    if adaptation and adaptation['state'] == 'contract_incompatible':
-        raise ExecutorError('prime_runtime_unsupported', COMPATIBILITY_MESSAGES['prime_runtime_unsupported'],
+    if adaptation and adaptation['state'] == 'analyzing':
+        raise ExecutorError('prime_runtime_recovering', ANALYSIS_PENDING_MESSAGE)
+    if adaptation and adaptation['state'] in BLOCKED_ADAPTATION_STATES:
+        raise ExecutorError('prime_runtime_unsupported', blocked_runtime_message(adaptation),
                             retryable=False)
 
 
@@ -53,7 +66,7 @@ def adaptation_status(health):
     """Keep only bounded health metadata; a runtime label grants no capability."""
     value = health.get("compatibility", {}).get("adaptation")
     if not isinstance(value, dict) or not isinstance(value.get("state"), str) or value["state"] not in (
-        RECOVERING_ADAPTATION_STATES | {"ready", "contract_incompatible"}
+        RECOVERING_ADAPTATION_STATES | BLOCKED_ADAPTATION_STATES | {"ready"}
     ):
         return None
     delay = value.get("retry_after_seconds", 15)
@@ -63,7 +76,7 @@ def adaptation_status(health):
     return {
         "state": value["state"],
         "failure_category": value.get("failure_category") if value.get("failure_category") in (
-            *RECOVERY_MESSAGES, "api_contract", "engine_contract"
+            *RECOVERY_MESSAGES, "api_contract", "engine_contract", "analysis"
         ) else None,
         "retry_after_seconds": max(5, min(300, delay)),
         "revision": revision[:200] if isinstance(revision, str) else revision if type(revision) is int else None,
@@ -256,12 +269,12 @@ class PrimePlayerClient:
                     )
                 quarantine = compatibility.get("quarantine", {})
                 if (
-                    (adaptation and adaptation["state"] == "contract_incompatible")
+                    (adaptation and adaptation["state"] in BLOCKED_ADAPTATION_STATES)
                     or quarantine.get("javascript") is True
                     or any(value is True for value in quarantine.get("behavior", {}).values())
                 ):
                     raise ExecutorError(
-                        "prime_runtime_unsupported", COMPATIBILITY_MESSAGES["prime_runtime_unsupported"],
+                        "prime_runtime_unsupported", blocked_runtime_message(adaptation or {}),
                         retryable=False,
                     )
                 raise ExecutorError("prime_incompatible", f"Prime Player capability unavailable: {name}")
