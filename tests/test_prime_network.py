@@ -424,6 +424,36 @@ async def test_cold_analysis_defers_acquisition_without_mutation_or_event_failur
         await cleanup(c)
 
 
+async def test_analysis_operation_settles_and_resumes_on_current_ready_network(tmp_path):
+    c, w = network_rig(tmp_path)
+    try:
+        request = payload()
+        report, _ = w.store.submit(request)
+        token = report['token']
+        operation = {'operation_id': 'analysis-op', 'target_id': 'calgary'}
+        acquisition = {'operation': operation, 'policy_revision': w.network_policy.revision,
+                       'deadline_at': time.time() + 240, 'transitions': 1, 'tried': [], 'attempts': []}
+        w.save_workflow(token, network_acquisition=acquisition)
+        w.player.operations['analysis-op'] = {
+            'state': 'failed', 'error': 'prime_javascript_analysis_pending', 'failed_phase': 'starting_prime'}
+        with pytest.raises(ExecutorError) as error:
+            await w.network_transition(token, acquisition, 'calgary')
+        assert error.value.code == 'prime_runtime_recovering'
+        saved_acquisition = w.store.report(token)['prime_player']['network_acquisition']
+        assert saved_acquisition['operation'] is None
+        assert saved_acquisition['last_operation'] == operation
+        assert saved_acquisition['deadline_at'] == acquisition['deadline_at']
+        # Independent player recovery completed; reuse fresh context, never
+        # replay the terminal operation or extend this request's deadline.
+        w.player.target, w.player.context = 'calgary', 'network-recovered'
+        await w.navigate(row(w, token))
+        assert w.store.report(token)['operation']['state'] == 'playing_verified'
+        assert not w.player.transitions
+        assert len([call for call in w.player.calls if call[0] == 'play']) == 1
+    finally:
+        await cleanup(c)
+
+
 CITY_POLICY = {"enabled": True, "locations": [
     {"target_id": "toronto", "team_cities": ["Toronto", "Hamilton", "Ottawa"]},
     {"target_id": "montreal", "team_cities": ["Montréal"]},

@@ -126,6 +126,11 @@ class NetworkAcquisition:
                 return latest
             elif status["state"] in {"failed", "cancelled"}:
                 if status.get('error') == 'prime_javascript_analysis_pending':
+                    # The operation is terminal, but the player still owns its
+                    # independently progressing analysis. Resume from fresh
+                    # health rather than polling this failed operation forever.
+                    acquisition.update(operation=None, last_operation=op)
+                    await self.database_call(self._save_network, token, acquisition)
                     raise ExecutorError('prime_runtime_recovering', ANALYSIS_PENDING_MESSAGE)
                 if status.get('error') == 'prime_javascript_analysis_failed':
                     raise ExecutorError('prime_runtime_unsupported', ANALYSIS_FAILED_MESSAGE, retryable=False)
