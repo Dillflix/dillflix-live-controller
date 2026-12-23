@@ -9,7 +9,7 @@ from test_prime_workflow import Player, cleanup, launch, rig, row
 
 from controller.executor.models import ExecutorError
 from controller.prime_player.catalogue import CATALOGUE_ERROR_MESSAGES, key
-from controller.prime_player.client import COMPATIBILITY_MESSAGES, PrimePlayerClient, adaptation_status
+from controller.prime_player.client import COMPATIBILITY_MESSAGES, PrimePlayerClient, adaptation_status, recovery_message, blocked_runtime_message
 
 
 def disable(health, kind):
@@ -133,10 +133,11 @@ async def test_new_version_label_alone_does_not_mean_unsupported():
 
 
 @pytest.mark.parametrize('network_state', ['unknown', 'transitioning', 'blocked'])
-async def test_known_incompatibility_is_not_masked_by_network_recovery(network_state):
+@pytest.mark.parametrize('state', ['contract_incompatible', 'analysis_failed'])
+async def test_known_incompatibility_is_not_masked_by_network_recovery(network_state, state):
     health = disable(await Player().health(), 'unvalidated')
     health['network'] = {'enabled': True, 'state': network_state}
-    health['compatibility']['adaptation'] = {'state': 'contract_incompatible', 'reason': 'javascript_contracts_unresolved'}
+    health['compatibility']['adaptation'] = {'state': state}
     with pytest.raises(ExecutorError) as error:
         PrimePlayerClient.require(health, 'search')
     assert error.value.code == 'prime_runtime_unsupported'
@@ -145,12 +146,13 @@ async def test_known_incompatibility_is_not_masked_by_network_recovery(network_s
     PrimePlayerClient.require(health, 'cancel')
 
 
-async def test_incompatible_runtime_pauses_selection_and_wakes_from_health_without_plan_edits(tmp_path, monkeypatch):
+@pytest.mark.parametrize('state', ['contract_incompatible', 'analysis_failed'])
+async def test_incompatible_runtime_pauses_selection_and_wakes_from_health_without_plan_edits(tmp_path, monkeypatch, state):
     controller, workflow = rig(tmp_path)
     _, item, intent = setup_selection(controller, monkeypatch)
     healthy = await workflow.player.health()
     failed = disable(healthy, 'unvalidated')
-    failed['compatibility']['adaptation'] = {'state': 'contract_incompatible', 'revision': 1}
+    failed['compatibility']['adaptation'] = {'state': state, 'revision': 1}
     try:
         workflow.record_runtime_adaptation(failed)
         with controller.db.transaction() as db:
@@ -164,6 +166,7 @@ async def test_incompatible_runtime_pauses_selection_and_wakes_from_health_witho
         device, probe = saved(controller)
         assert device['intent_version'] == intent
         assert device['plan'] == [{'content_id': item['content_id']}]
+        assert device['reason'] == blocked_runtime_message({'state': state})
         assert not probe and not workflow.player.calls
         with controller.db.snapshot() as db:
             assert not db.execute('SELECT 1 FROM jobs').fetchone()
@@ -178,7 +181,7 @@ async def test_incompatible_runtime_pauses_selection_and_wakes_from_health_witho
         await cleanup(controller)
 
 
-@pytest.mark.parametrize("state", ["observing", "discovering", "validating", "backoff"])
+@pytest.mark.parametrize("state", ["observing", "discovering", "analyzing", "validating", "backoff"])
 async def test_adapting_runtime_retries_only_unavailable_capabilities(state):
     health = disable(await Player().health(), "quarantined")
     health["compatibility"]["adaptation"] = {"state": state, "revision": 7, "retry_after_seconds": 20}
@@ -189,9 +192,10 @@ async def test_adapting_runtime_retries_only_unavailable_capabilities(state):
     assert error.value.retryable is True
 
 
-async def test_incompatible_contract_without_legacy_quarantine_is_terminal_for_affected_capability():
+@pytest.mark.parametrize('state', ['contract_incompatible', 'analysis_failed'])
+async def test_incompatible_contract_without_legacy_quarantine_is_terminal_for_affected_capability(state):
     health = disable(await Player().health(), "unvalidated")
-    health["compatibility"]["adaptation"] = {"state": "contract_incompatible"}
+    health["compatibility"]["adaptation"] = {"state": state}
     PrimePlayerClient.require(health, "playback_status", "cancel")
     with pytest.raises(ExecutorError) as error:
         PrimePlayerClient.require(health, "search")
@@ -245,12 +249,13 @@ def test_adaptation_retry_hints_are_bounded(hint, expected):
     assert adaptation_status(health)["retry_after_seconds"] == expected
 
 
-async def test_adaptation_readiness_wakes_catalogue_without_plan_edits(tmp_path, monkeypatch):
+@pytest.mark.parametrize('state', ['backoff', 'analyzing'])
+async def test_adaptation_readiness_wakes_catalogue_without_plan_edits(tmp_path, monkeypatch, state):
     controller, workflow = rig(tmp_path)
     _, item, intent = setup_selection(controller, monkeypatch)
     healthy = await workflow.player.health()
     health = disable(healthy, "quarantined")
-    health["compatibility"]["adaptation"] = {"state": "backoff", "revision": 1, "retry_after_seconds": 120}
+    health["compatibility"]["adaptation"] = {"state": state, "revision": 1, "retry_after_seconds": 120}
 
     async def latest():
         return deepcopy(health)
@@ -264,7 +269,7 @@ async def test_adaptation_readiness_wakes_catalogue_without_plan_edits(tmp_path,
         device, probe = saved(controller)
         assert probe["error"]["code"] == "prime_runtime_recovering"
         access = device["prime_access"][item["content_id"]]
-        assert access["reason"] == COMPATIBILITY_MESSAGES["prime_runtime_recovering"]
+        assert access["reason"] == recovery_message({'state': state})
         delay = datetime.fromisoformat(access["retry_after"]) - datetime.fromisoformat(access["observed_at"])
         assert delay == timedelta(seconds=120)
         assert device["prime_runtime_adaptation"]["revision"] == 1
@@ -325,11 +330,12 @@ async def test_new_runtime_readiness_cannot_override_manual_takeover(tmp_path, m
         await cleanup(controller)
 
 
-async def test_adaptation_defers_new_launch_without_event_failure(tmp_path, monkeypatch):
+@pytest.mark.parametrize('state', ['validating', 'analyzing'])
+async def test_adaptation_defers_new_launch_without_event_failure(tmp_path, monkeypatch, state):
     controller, workflow = rig(tmp_path)
     healthy = await workflow.player.health()
     unhealthy = disable(healthy, "quarantined")
-    unhealthy["compatibility"]["adaptation"] = {"state": "validating"}
+    unhealthy["compatibility"]["adaptation"] = {"state": state}
     original = workflow.player.health
 
     async def unavailable():

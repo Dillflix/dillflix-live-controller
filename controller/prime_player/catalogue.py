@@ -12,9 +12,11 @@ from ..entitlement_store import identity, record_entitled
 from ..executor.models import ExecutorError
 from ..model_diagnostics import capture_model_calls_async
 from .client import (
+    BLOCKED_ADAPTATION_STATES,
     COMPATIBILITY_MESSAGES,
     RECOVERING_ADAPTATION_STATES,
     adaptation_status,
+    blocked_runtime_message,
     recovery_message,
     rpc_context,
 )
@@ -172,7 +174,7 @@ class CatalogueChecks:
                     "session_id": health["session_id"],
                     "checked_at": datetime.now(UTC).isoformat(),
                     "next_probe_at": time.time() + min(60, adaptation["retry_after_seconds"])
-                    if adaptation["state"] in RECOVERING_ADAPTATION_STATES | {'contract_incompatible'} else None,
+                    if adaptation["state"] in RECOVERING_ADAPTATION_STATES | BLOCKED_ADAPTATION_STATES else None,
                 }
             else:
                 device.pop("prime_runtime_adaptation", None)
@@ -473,6 +475,8 @@ class CatalogueChecks:
                 reason = CATALOGUE_ERROR_MESSAGES.get(error.get("code"), reason)
                 if error.get("code") == "prime_runtime_recovering":
                     reason = recovery_message(adaptation)
+                elif error.get("code") == "prime_runtime_unsupported":
+                    reason = blocked_runtime_message(adaptation)
             broadcast_decision = (evidence.get("audit") or {}).get("broadcast_selection") or {}
             if state == "no_matching_feed" and broadcast_decision.get("match_status") == "no_match":
                 reason = "No English or unlabeled Prime broadcast on the permitted route; watch plan retained"

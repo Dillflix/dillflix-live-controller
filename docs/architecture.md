@@ -625,6 +625,17 @@ releases this hold and reevaluates current intent; manual control and cancellati
 remain available. Network operations preserve explicit JavaScript/native contract
 failure causes instead of replacing them with generic startup deadlines.
 
+Player cold JavaScript analysis is explicitly reported as `analyzing`. It is
+device recovery: no event failure penalty or replacement network transition is
+issued while the player completes its bounded host analysis. A pending network
+operation that reports `prime_javascript_analysis_pending` retains that meaning
+instead of becoming a generic network failure. `analysis_failed` suspends new
+selections with an analysis-budget explanation while read-only health probes
+continue; a changed runtime/adapter can recover without editing the watch plan.
+Both states preserve capability checks, current intent, manual ownership and
+the existing acquisition deadline. The controller does not extend that deadline
+or publish unvalidated playback because analysis is running.
+
 
 ## Plex title and artwork integration (0.16.1)
 

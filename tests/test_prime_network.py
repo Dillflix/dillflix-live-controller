@@ -318,8 +318,13 @@ async def test_known_incompatibility_does_not_wait_for_acquisition_timeout_or_sw
         await cleanup(c)
 
 
-@pytest.mark.parametrize('cause', ['prime_javascript_contracts_unresolved', 'prime_runtime_contracts_unresolved'])
-async def test_failed_network_operation_preserves_runtime_failure_cause(tmp_path, cause):
+@pytest.mark.parametrize('cause,code,retryable', [
+    ('prime_javascript_contracts_unresolved', 'prime_runtime_unsupported', False),
+    ('prime_runtime_contracts_unresolved', 'prime_runtime_unsupported', False),
+    ('prime_javascript_analysis_failed', 'prime_runtime_unsupported', False),
+    ('prime_javascript_analysis_pending', 'prime_runtime_recovering', True),
+])
+async def test_failed_network_operation_preserves_runtime_failure_cause(tmp_path, cause, code, retryable):
     c, w = network_rig(tmp_path)
     try:
         request = payload()
@@ -330,14 +335,19 @@ async def test_failed_network_operation_preserves_runtime_failure_cause(tmp_path
         w.player.operations['failed-startup'] = {'state': 'failed', 'error': cause, 'failed_phase': 'starting_prime'}
         with pytest.raises(ExecutorError) as error:
             await w.network_transition(report['token'], acquisition, 'calgary')
-        assert error.value.code == 'prime_runtime_unsupported'
-        assert not error.value.retryable
+        assert error.value.code == code
+        assert error.value.retryable is retryable
         assert not w.player.transitions
     finally:
         await cleanup(c)
 
 
-async def test_runtime_failure_between_health_reads_cannot_dispatch_vpn_change(tmp_path, monkeypatch):
+@pytest.mark.parametrize('state,code', [
+    ('contract_incompatible', 'prime_runtime_unsupported'),
+    ('analysis_failed', 'prime_runtime_unsupported'),
+    ('analyzing', 'prime_runtime_recovering'),
+])
+async def test_runtime_failure_between_health_reads_cannot_dispatch_vpn_change(tmp_path, monkeypatch, state, code):
     c, w = network_rig(tmp_path)
     original = w.player.health
     reads = 0
@@ -346,7 +356,7 @@ async def test_runtime_failure_between_health_reads_cannot_dispatch_vpn_change(t
         reads += 1
         result = await original()
         if reads >= 2:
-            result['compatibility']['adaptation'] = {'state': 'contract_incompatible'}
+            result['compatibility']['adaptation'] = {'state': state}
         return result
     monkeypatch.setattr(w.player, 'health', health)
     try:
@@ -356,19 +366,20 @@ async def test_runtime_failure_between_health_reads_cannot_dispatch_vpn_change(t
                        'policy_revision': w.network_policy.revision, 'deadline_at': time.time() + 240}
         with pytest.raises(ExecutorError) as error:
             await w.network_transition(report['token'], acquisition, 'calgary')
-        assert error.value.code == 'prime_runtime_unsupported'
+        assert error.value.code == code
         assert not w.player.transitions
     finally:
         await cleanup(c)
 
 
-async def test_incompatible_acquisition_is_terminated_as_device_recovery(tmp_path, monkeypatch):
+@pytest.mark.parametrize('state', ['contract_incompatible', 'analysis_failed'])
+async def test_incompatible_acquisition_is_terminated_as_device_recovery(tmp_path, monkeypatch, state):
     c, w = network_rig(tmp_path)
     original = w.player.health
     async def incompatible():
         health = await original()
         health['network']['state'] = 'blocked'
-        health['compatibility']['adaptation'] = {'state': 'contract_incompatible'}
+        health['compatibility']['adaptation'] = {'state': state}
         return health
     monkeypatch.setattr(w.player, 'health', incompatible)
     try:
@@ -381,6 +392,34 @@ async def test_incompatible_acquisition_is_terminated_as_device_recovery(tmp_pat
         assert final['prime_player']['device_recovery'] is True
         assert row(w, token)['cancel_requested'] == 1
         assert not w.player.calls and not w.player.transitions
+    finally:
+        await cleanup(c)
+
+
+async def test_cold_analysis_defers_acquisition_without_mutation_or_event_failure(tmp_path, monkeypatch):
+    c, w = network_rig(tmp_path)
+    original = w.player.health
+
+    async def analyzing():
+        health = await original()
+        health['network']['state'] = 'unknown'
+        health['compatibility']['adaptation'] = {'state': 'analyzing', 'revision': 1}
+        return health
+
+    monkeypatch.setattr(w.player, 'health', analyzing)
+    try:
+        report, _ = w.store.submit(payload())
+        token = report['token']
+        await w.navigate(row(w, token))
+        final = w.store.report(token)
+        assert final['prime_player']['device_recovery'] is True
+        assert final['observation_status']['error']['code'] == 'prime_runtime_recovering'
+        assert not row(w, token)['cancel_requested']
+        assert not w.player.calls and not w.player.transitions
+        with c.db.snapshot() as db:
+            device = c.db.device(db)
+            assert not device['failures']
+            assert device['prime_runtime_adaptation']['next_probe_at'] is not None
     finally:
         await cleanup(c)
 

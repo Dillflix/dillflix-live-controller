@@ -20,7 +20,7 @@ from ..model_capture import ModelCaptureStore
 from ..model_diagnostics import capture_model_calls_async
 from ..planner import parse_time
 from .catalogue import SELECTION_HANDOFF_SECONDS, CatalogueChecks, renew_idle_evidence
-from .client import COMPATIBILITY_MESSAGES, PrimePlayerClient, correlated
+from .client import BLOCKED_ADAPTATION_STATES, COMPATIBILITY_MESSAGES, PrimePlayerClient, blocked_runtime_message, correlated
 from .matching import EventMatcher, selection_state, unavailable_live_trial
 from .match_context import IDENTITY_CONTRACT
 from .network import NetworkAcquisition
@@ -197,7 +197,7 @@ class PrimePlaybackWorkflow(NetworkAcquisition, CatalogueChecks, PlaybackWorker)
         self.store.require_device(device["id"])
         recovery = device.get("player_recovery")
         adaptation = device.get("prime_runtime_adaptation") or {}
-        if adaptation.get('state') == 'contract_incompatible' and adaptation.get('next_probe_at') is None:
+        if adaptation.get('state') in BLOCKED_ADAPTATION_STATES and adaptation.get('next_probe_at') is None:
             # Older controllers persisted terminal incompatibility without a
             # health probe. Upgrade must not turn that record into a permanent hold.
             adaptation['next_probe_at'] = 0
@@ -217,8 +217,8 @@ class PrimePlaybackWorkflow(NetworkAcquisition, CatalogueChecks, PlaybackWorker)
                         self.player_recovery_task = asyncio.create_task(self.probe_player_recovery())
                 self.loop.call_soon_threadsafe(schedule)
         if not recovery:
-            if adaptation.get('state') == 'contract_incompatible':
-                device['reason'] = COMPATIBILITY_MESSAGES['prime_runtime_unsupported']
+            if adaptation.get('state') in BLOCKED_ADAPTATION_STATES:
+                device['reason'] = blocked_runtime_message(adaptation)
                 self.db.save_device(db, device)
                 return False
             return True
