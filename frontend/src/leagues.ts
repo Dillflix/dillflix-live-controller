@@ -22,6 +22,7 @@ const labels: Record<string, string> = {
   "ger.dfb_pokal": "DFB-Pokal",
   "mens-college-basketball": "NCAA Men's Basketball",
   "womens-college-basketball": "NCAA Women's Basketball",
+  iihf_juniors: "IIHF World Juniors",
   "mens-college-hockey": "NCAA Men's Hockey",
   "womens-college-hockey": "NCAA Women's Hockey",
   urc: "United Rugby Championship",

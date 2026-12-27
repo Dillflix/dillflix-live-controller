@@ -110,6 +110,13 @@ imports and web assets as the non-root runtime user.
 
 ## Update an existing installation
 
+**IIHF World Juniors hockey** (`iihf_juniors`): update the [Dillflix Teamarr
+fork](https://github.com/Dillflix/teamarr/pull/7) first and [back up the controller](docs/operations.md#back-up-a-running-installation)
+before upgrading. Schema 27 adds the tournament to the previous 38-league
+default on all streams. Custom selections stay unchanged. See [setup and
+verification](docs/expanded-leagues.md#world-juniors-hockey-schema-27) for the
+Prime route, country priorities and a feed check.
+
 Schema 20 fixes a schema-19 startup failure on installations with a shared
 multi-stream plan. It updates the shared discovery selection only when every
 saved stream matches the exact cup expansion; unrelated plan conflicts still
@@ -292,9 +299,8 @@ docker compose up -d --build
 
 The adapter reads `GET /api/v1/events/feed`, covering the current time through seven days ahead, with Teamarr's normal lookback semantics. It uses schema version 1. Its first request specifies the window, selected leagues and page size; subsequent requests use the opaque cursor alone. One expired snapshot is retried from the beginning.
 
-Choose **Settings → Leagues in your schedule** to enable or disable NFL, NHL,
-MLB, NBA, CFL, UEFA Champions League and Formula 1. All seven are enabled when
-upgrading from a release without league selection. Changes persist, are included
+Choose **Settings → Leagues in your schedule** to enable or disable individual
+competitions, including IIHF World Juniors. Changes persist, are included
 in configuration export/import, and support **Undo last edit**. A new selection
 is fetched on the next scheduled refresh. Disabled leagues stop supplying new
 automatic candidates; saved watch-plan entries and current playback remain

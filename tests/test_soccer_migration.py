@@ -9,20 +9,23 @@ from controller.config import DeviceSettings, Settings
 from controller.database import Database, encode
 from controller.leagues import DEFAULT_LEAGUES
 
+PRE_JUNIORS = [league for league in DEFAULT_LEAGUES if league != "iihf_juniors"]
 
-@pytest.mark.parametrize("version", [18, 19])
+
+@pytest.mark.parametrize("version", [18, 19, 26])
 @pytest.mark.parametrize("selection", ["defaults", "reordered", "custom", "empty"])
-def test_cup_migration_two_stream_api_restarts(tmp_path, version, selection):
+def test_league_migration_two_stream_api_restarts(tmp_path, version, selection):
     settings = Settings(
         database=str(tmp_path / "fleet.db"), admin_auth_mode="trusted-lan",
         devices=(DeviceSettings("living-room", "Dillflix 1"),
                  DeviceSettings("stream-2", "Dillflix 2")),
     )
-    cups = ["eng.league_cup", "ger.dfb_pokal"]
-    previous = [league for league in DEFAULT_LEAGUES if league not in cups]
+    cups = ["eng.league_cup", "ger.dfb_pokal"] if version < 20 else []
+    previous = [league for league in PRE_JUNIORS if league not in cups]
     selected = {"defaults": previous, "reordered": previous[::-1],
                 "custom": ["nfl"], "empty": []}[selection]
-    expanded = selected + cups if selection in {"defaults", "reordered"} else selected
+    full = selection in {"defaults", "reordered"}
+    expanded = selected + cups + ["iihf_juniors"] if full else selected
     app = create_app(settings, start_workers=False)
     with TestClient(app):
         pass
@@ -33,7 +36,8 @@ def test_cup_migration_two_stream_api_restarts(tmp_path, version, selection):
         database.set_meta(db, "fleet_plan", canonical)
         for device_id in ("living-room", "stream-2"):
             device = database.device(db, device_id)
-            device["preferences"]["discovery_leagues"] = expanded if version == 19 else selected
+            # Only device copies received the cups in schema 19.
+            device["preferences"]["discovery_leagues"] = selected + cups if version == 19 and full else selected
             database.save_device(db, device)
         db.execute(f"PRAGMA user_version={version}")
         preserved = {key: canonical[key] for key in canonical if key != "preferences"}
@@ -57,7 +61,7 @@ def test_cup_repair_does_not_hide_unrelated_shared_plan_conflicts(tmp_path):
     path = str(tmp_path / "conflict.db")
     database = Database(path)
     cups = ["eng.league_cup", "ger.dfb_pokal"]
-    previous = [league for league in DEFAULT_LEAGUES if league not in cups]
+    previous = [league for league in PRE_JUNIORS if league not in cups]
     device = default_device("demo")
     device["preferences"]["discovery_leagues"] = previous
     canonical = planning_fields(device)
@@ -76,7 +80,7 @@ def test_cup_repair_does_not_hide_unrelated_shared_plan_conflicts(tmp_path):
 def test_cup_upgrade_preserves_custom_selections_and_restarts(tmp_path):
     path = str(tmp_path / "cups.db")
     cups = ["eng.league_cup", "ger.dfb_pokal"]
-    previous = [league for league in DEFAULT_LEAGUES if league not in cups]
+    previous = [league for league in PRE_JUNIORS if league not in cups]
     selections = [previous, list(reversed(previous)), [], ["nfl"], previous + cups[:1]]
     original = Database(path)
     expected = {}
@@ -89,7 +93,7 @@ def test_cup_upgrade_preserves_custom_selections_and_restarts(tmp_path):
             }
             db.execute("INSERT INTO devices VALUES (?,?,?)", (str(index), 7, encode(payload)))
             if index < 2:
-                payload["preferences"]["discovery_leagues"] = selection + cups
+                payload["preferences"]["discovery_leagues"] = selection + cups + ["iihf_juniors"]
             expected[str(index)] = payload
         db.execute("PRAGMA user_version=18")
     for _ in range(2):
@@ -97,7 +101,7 @@ def test_cup_upgrade_preserves_custom_selections_and_restarts(tmp_path):
         with upgraded.transaction() as db:
             for device_id, revision, raw in db.execute("SELECT id,revision,payload FROM devices"):
                 assert json.loads(raw) == expected[device_id]
-                assert revision == (8 if int(device_id) < 2 else 7)
+                assert revision == (9 if int(device_id) < 2 else 7)
             assert db.execute("PRAGMA user_version").fetchone()[0] == Database.SCHEMA_VERSION
     with upgraded.transaction() as db:
         expected["0"]["preferences"]["discovery_leagues"] = previous

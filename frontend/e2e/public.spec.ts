@@ -17,6 +17,7 @@ const expandedLeagues = [
   ["NCAA Men's Basketball", "mens-college-basketball"],
   ["NCAA Women's Basketball", "womens-college-basketball"],
   ["PWHL", "pwhl"],
+  ["IIHF World Juniors", "iihf_juniors"],
   ["CHL", "chl"],
   ["OHL", "ohl"],
   ["WHL", "whl"],
@@ -343,12 +344,17 @@ test("public filters display expanded league names and select the right competit
   data.events = expandedLeagues.map(([name, code]) => ({
     ...data.events[0],
     content_id: code,
-    title: name + " fixture",
+    title: code === "iihf_juniors" ? "Switzerland at Canada" : name + " fixture",
     league: code,
   }));
   await page.route("**/api/public/v1/overview", (route) => route.fulfill({ json: data }));
   await page.setViewportSize({ width: 390, height: 900 });
   await page.goto("/public/");
+  const search = page.getByPlaceholder("Find a team or event");
+  await search.fill("world juniors");
+  await expect(page.getByTestId("event-iihf_juniors")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Play now", exact: true })).toHaveCount(1);
+  await search.clear();
   for (const [name, code] of expandedLeagues) {
     await page.getByRole("button", { name, exact: true }).click();
     await expect(page.getByRole("button", { name: "Play now", exact: true })).toHaveCount(1);

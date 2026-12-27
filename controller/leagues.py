@@ -26,6 +26,7 @@ LEAGUE_NAMES = {
     "wnba": "WNBA",
     "mens-college-basketball": "NCAA Men's Basketball",
     "womens-college-basketball": "NCAA Women's Basketball",
+    "iihf_juniors": "IIHF World Juniors",
     "pwhl": "PWHL",
     "chl": "CHL",
     "ohl": "OHL",

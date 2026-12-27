@@ -13,11 +13,16 @@ from ..executor.models import ExecutorError, Strict
 from ..llm import ChatClient
 from ..model_diagnostics import model_decision
 from ..planner import parse_time
-from .labels import norm, prime_option, team_aliases, teams
+from .labels import junior_label, norm, prime_option, team_aliases, teams, world_juniors
 from .match_context import IDENTITY_CONTRACT, candidate_context, event_context, route_constraints
 
 GTI = re.compile(r"amzn1\.dv\.gti\.[A-Za-z0-9-]+\Z")
 EXCLUDED = re.compile(r"\b(replay|highlights?|recap|multiview|start over|from the beginning)\b", re.I)
+JUNIORS_SHOW = re.compile(r"\b(?:(?:pre|post)[ -]?game|in 30)\b", re.I)
+JUNIORS_TOURNAMENT = re.compile(
+    r"\b(?:IIHF World Junior(?:s| Championship)?|tournament featuring under-20 hockey teams from around the world)\b",
+    re.I,
+)
 
 PROMPT = """Identify the requested sporting event in the supplied Prime catalogue candidates.
 This is the same identity-matching task before scheduling a switch and inside an authorized
@@ -41,6 +46,8 @@ qualifying or race). Reject explicit conflicting identities, replays, highlights
 start-over presentations, team hubs and coverage of a different event. A dedicated matchup
 is not equivalent to a multi-game roundup, whip-around or aggregate coverage, even if that
 coverage can include the requested teams. RedZone cannot substitute for an individual game.
+For World Juniors, distinguish the U20 ice hockey tournament from senior teams, other
+sports, exhibitions, and standalone studio shows. Country names alone are ambiguous.
 Interpret supplied timestamps in timezone. starts_at/ends_at describe the FEED WINDOW:
 pregame coverage may begin before target.start_time and end later. Do not demand equal kickoff
 and feed-start times. A time window supports identity but never proves LIVE or completion.
@@ -136,7 +143,7 @@ def candidates(results, snapshot, timezone):
             reason = "no_playable_id"
         elif not isinstance(title, str) or not title.strip():
             reason = "missing_title"
-        elif EXCLUDED.search(title):
+        elif EXCLUDED.search(title) or (world_juniors(snapshot) and JUNIORS_SHOW.search(title)):
             reason = "non_live_variant"
         # Feed windows can begin before kickoff. Compare the explicit local date,
         # not exact start equality or a guessed live state from the clock.
@@ -233,12 +240,25 @@ def tile_state(item):
 
 def exact_title(tile, snapshot):
     actual = norm(tile["title"])
-    if actual == norm(snapshot["title"]):
+    juniors = world_juniors(snapshot)
+    if not juniors and actual == norm(snapshot["title"]):
         return True
     pair = teams(snapshot)
     if not all(isinstance(t, dict) for t in pair):
         return False
     left, right = (team_aliases(t) for t in pair)
+    if juniors:
+        # A country pair can also be a senior game or a different sport.
+        # Only shortcut a U20 matchup with a tournament-specific synopsis.
+        synopsis = tile.get("synopsis")
+        if (
+            not isinstance(synopsis, str) or len(synopsis) > 8000
+            or not JUNIORS_TOURNAMENT.search(synopsis)
+            or EXCLUDED.search(synopsis) or JUNIORS_SHOW.search(synopsis)
+            or re.search(r"\b(?:exhibition|friendly|condensed|field hockey)\b", synopsis, re.I)
+        ):
+            return False
+        left, right = ({norm(junior_label(name)) for name in side} for side in (left, right))
     # Use provider-supplied aliases, never guess team identities from a feed title.
     return any(
         actual == a + separator + b
@@ -345,6 +365,9 @@ class EventMatcher:
                 "reason": "Exact event title/opponent aliases; equivalent feeds ordered by content ID",
                 "evidence": [{"field": "title", "quote": exact[0]["title"]}],
             }
+            if world_juniors(request["content_snapshot"]):
+                choice["evidence"].append({"field": "synopsis", "quote": exact[0]["synopsis"]})
+                choice["reason"] = "Exact U20 matchup and World Juniors tournament synopsis"
             return choice, {**audit, "method": "deterministic", **choice}
         if not self.model:
             return None, {

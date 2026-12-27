@@ -11,6 +11,7 @@ for (const [league, code] of [
   ["MLS", "usa.1"],
   ["NCAA Women's Basketball", "womens-college-basketball"],
   ["PWHL", "pwhl"],
+  ["IIHF World Juniors", "iihf_juniors"],
   ["United Rugby Championship", "urc"],
   ["Australian AFL", "afl"],
 ]) {

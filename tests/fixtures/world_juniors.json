@@ -1,0 +1,71 @@
+{
+  "id": "event:bellmedia:iihf_juniors:3038869",
+  "kind": "event",
+  "source": "games",
+  "title": "Switzerland at Canada",
+  "provider": "bellmedia",
+  "competition": "iihf_juniors",
+  "sports": [
+    "hockey"
+  ],
+  "start_time": "2026-12-26T23:00:00Z",
+  "expected_end_time": "2026-12-27T02:00:00Z",
+  "end_time_estimated": true,
+  "timing_basis": "sport_duration",
+  "status": "scheduled",
+  "status_basis": "provider",
+  "window_state": "upcoming",
+  "event": {
+    "event_id": "3038869",
+    "event_name": "Switzerland at Canada",
+    "provider": "bellmedia",
+    "sport": "hockey",
+    "short_name": "SUI at CAN",
+    "league": "iihf_juniors",
+    "league_name": "IIHF World Junior Championship",
+    "start_time": "2026-12-26T23:00:00+00:00",
+    "expected_end_time": "2026-12-27T02:00:00+00:00",
+    "end_time_estimated": true,
+    "timing_basis": "sport_duration",
+    "home_team": "Canada",
+    "away_team": "Switzerland",
+    "home_team_details": {
+      "id": "28296",
+      "provider": "bellmedia",
+      "full_name": "Canada",
+      "city": null,
+      "name": null,
+      "short_name": "Canada",
+      "abbreviation": "CAN",
+      "logo_url": "https://bellmedia-images.stats.bellmedia.ca/resize/images/sports/flags/country-flags/canada.webp?width=128&height=77"
+    },
+    "away_team_details": {
+      "id": "28298",
+      "provider": "bellmedia",
+      "full_name": "Switzerland",
+      "city": null,
+      "name": null,
+      "short_name": "Switzerland",
+      "abbreviation": "SUI",
+      "logo_url": "https://bellmedia-images.stats.bellmedia.ca/resize/images/sports/flags/country-flags/switzerland.webp?width=128&height=77"
+    },
+    "status": "scheduled",
+    "broadcasts": [
+      "TSN"
+    ],
+    "season_year": 2026,
+    "round_name": "Preliminary Round"
+  },
+  "viewing_options": [
+    {
+      "id": "route:iihf_juniors:prime_video",
+      "app": "prime_video",
+      "basis": "configured_route",
+      "decision": "eligible",
+      "reasons": [
+        "user_configured_league_route"
+      ]
+    }
+  ],
+  "preferred_option_id": "route:iihf_juniors:prime_video"
+}

@@ -1,5 +1,90 @@
 # Expanded sports discovery (0.19.0)
 
+## World Juniors hockey (schema 27)
+
+1. Update and restart the [Dillflix Teamarr fork](https://github.com/Dillflix/teamarr/pull/7).
+   The Bell Media provider supplies the IIHF World Junior Championship through
+   the standard games feed. The league is seeded on startup for both new and
+   existing installations. If your `TEAMARR_BROADCAST_CONFIG` explicitly sets
+   `controller.league_apps`, merge `"iihf_juniors": "prime_video"` into that map.
+   With default routes no configuration change is needed.
+2. [Back up the running controller](operations.md#back-up-a-running-installation)
+   before rebuilding. Use your existing Compose files, environment and volumes.
+   Schema 27 adds the tournament once to the full previous 38-league preset,
+   including reordered selections and shared stream plans. It preserves custom
+   and empty lists. Older versions require the pre-upgrade database to roll back.
+3. In **Settings → Leagues in your schedule**, check **IIHF World Juniors**.
+   On the next refresh, search Events for **World Juniors** or a country.
+   To prefer Canada, for example, create a rule for this league and Canada,
+   leave the phase at **Any**, and move it above less important rules.
+   TSN supplies round names, but not a reliable regular/playoffs classification.
+   The upgrade does not reorder your priorities.
+
+### Deploy on the systemd-managed host
+
+From the existing Dillflix **Teamarr** checkout on `main`, after applying any
+explicit route change above, rebuild the local image and check startup:
+
+```bash
+(
+set -euo pipefail
+git pull --ff-only origin main
+docker compose up -d --build teamarr
+docker compose ps -a teamarr
+docker compose logs --tail=30 teamarr
+)
+```
+
+Once Teamarr is ready, run the following with the existing controller running
+and its `.env` in place. This saves a verified backup before the upgrade. The
+systemd unit uses the existing Prime Player socket and Compose configuration.
+
+```bash
+(
+set -euo pipefail
+cd /appdata/dillflix-live-controller
+mkdir -p backups
+DILLFLIX_BACKUP="controller-$(date -u +%Y%m%dT%H%M%SZ).sqlite3"
+docker compose exec -T controller python -m controller.ops backup "/tmp/$DILLFLIX_BACKUP"
+docker compose exec -T controller python -m controller.ops verify "/tmp/$DILLFLIX_BACKUP"
+docker compose cp "controller:/tmp/$DILLFLIX_BACKUP" "backups/$DILLFLIX_BACKUP"
+git pull --ff-only origin main
+docker compose build controller
+sudo systemctl restart dillflix-controller.service
+docker compose ps -a controller
+docker compose logs --tail=30 controller
+)
+```
+
+### Verify the schedule
+
+To check the next seven days from the controller host without starting playback,
+run this from the controller checkout using the deployed Compose configuration:
+
+```bash
+docker compose exec -T controller python - <<'PY'
+import asyncio
+import os
+from controller.teamarr import TeamarrClient
+
+client = TeamarrClient(os.environ["TEAMARR_URL"], os.getenv("TEAMARR_TOKEN", ""))
+items, _ = asyncio.run(client.fetch_snapshot(["iihf_juniors"], sources=["games"]))
+print(len(items), "World Juniors entries")
+for item in items:
+    print(item["start_time"], item["title"], item["status"],
+          [route["app"] for route in item["viewing_options"]])
+PY
+```
+
+Unresolved knockout slots appear only once TSN provides both countries and a
+start time. Cached scores and status can lag. Prime searches use both U20 team
+labels, then the usual country names. A bare national matchup needs the model
+to establish the competition. Pregame shows and condensed editions are not
+games. A configured route is not subscription evidence: the public schedule
+still requires confirmed access, and playback requires a matching live feed.
+Check **Activity → Entitlement checks** for the account-specific result.
+No Prime Player upgrade is needed.
+
 ## Soccer cups (schema 19)
 
 Discovery now also includes EFL Cup / Carabao Cup (`eng.league_cup`) and
