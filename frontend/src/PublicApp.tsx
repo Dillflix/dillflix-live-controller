@@ -266,7 +266,7 @@ function PublicWorkspace({ deviceId, selectDevice }: {
       e.active &&
       !["ended", "cancelled"].includes(e.state) &&
       (sport === "all" || e.league === sport) &&
-      `${e.title} ${e.teams.map((t) => t.full_name).join(" ")}`
+      `${leagueName(e.league)} ${e.title} ${e.teams.map((t) => t.full_name).join(" ")}`
         .toLowerCase()
         .includes(query.toLowerCase()),
   );

@@ -34,6 +34,14 @@ def teams(snapshot):
     return [event.get(side + "_team_details") or event.get(side + "_team") for side in ("away", "home")]
 
 
+def world_juniors(snapshot):
+    return (snapshot.get("competition") or (snapshot.get("event") or {}).get("league")) == "iihf_juniors"
+
+
+def junior_label(country):
+    return country if norm(country).endswith("u20") else f"{country} U20"
+
+
 def search_queries(snapshot):
     """Bounded opponent queries from provider identities, never title parsing."""
     pair = teams(snapshot)
@@ -43,7 +51,13 @@ def search_queries(snapshot):
         return next((v.strip() for v in values if isinstance(v, str) and v.strip()), None)
 
     queries = []
-    # Preserve the established query first; full/short identities are fallbacks.
+    # Prime lists World Juniors home-first with U20 on each country. Bell
+    # provides bare country names; keep those as a fallback, without changing
+    # Teamarr's team or event identities.
+    if world_juniors(snapshot):
+        countries = [label(team, ("full_name", "short_name", "name")) for team in reversed(pair)]
+        if all(countries):
+            queries.append(" ".join(junior_label(country) for country in countries))
     for fields in (
         ("name", "full_name", "short_name"),
         ("full_name", "short_name", "name"),
@@ -52,8 +66,7 @@ def search_queries(snapshot):
         names = [label(team, fields) for team in pair]
         if all(names):
             queries.append(" ".join(names))
-    # Team events use only the original, full-name and short-name queries. A
-    # title is still necessary for broadcasts/sessions without two team labels.
+    # A title is still necessary for broadcasts/sessions without two team labels.
     if not queries:
         queries.append(snapshot.get("title"))
     # Case/punctuation variants are not useful extra searches. Keep supplied text

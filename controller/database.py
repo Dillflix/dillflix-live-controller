@@ -13,6 +13,20 @@ from .storage_lock import database_guard
 log = logging.getLogger(__name__)
 
 
+# Freeze historical default sets so a later league addition cannot change which
+# saved selections qualify for an earlier migration.
+CUP_LEAGUES = ["eng.league_cup", "ger.dfb_pokal"]
+PRE_CUP_DEFAULTS = {
+    "nfl", "college-football", "nhl", "mlb", "nba", "cfl", "uefa.champions",
+    "eng.2", "ger.1", "ger.2", "eng.3", "eng.4", "uefa.europa",
+    "uefa.europa.conf", "eng.1", "ita.1", "esp.1", "usa.1", "usa.nwsl",
+    "eng.fa", "wnba", "mens-college-basketball", "womens-college-basketball",
+    "pwhl", "chl", "ohl", "whl", "qmjhl", "mens-college-hockey",
+    "womens-college-hockey", "urc", "prem", "nrl", "afl", "pll", "f1",
+}
+PRE_JUNIORS_DEFAULTS = PRE_CUP_DEFAULTS.union(CUP_LEAGUES)
+
+
 def stack_locations(frame):
     """Locations only: never retain frame locals, SQL values or credentials."""
     frames = []
@@ -25,6 +39,42 @@ def stack_locations(frame):
 
 def encode(value):
     return json.dumps(value, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+
+
+def migrate_world_juniors(db):
+    """Expand the 38-league preset once, without reconciling divergent plans."""
+    def selection(value):
+        return value.get("preferences", {}).get("discovery_leagues")
+
+    def expand(value):
+        leagues = selection(value)
+        if (isinstance(leagues, list) and len(leagues) == len(PRE_JUNIORS_DEFAULTS)
+                and set(leagues) == PRE_JUNIORS_DEFAULTS):
+            leagues.append("iihf_juniors")
+            return True
+        return False
+
+    devices = [(key, json.loads(raw)) for key, raw in db.execute("SELECT id,payload FROM devices")]
+    shared = Database.meta(db, "fleet_plan")
+    if shared is not None:
+        if any(selection(device) != selection(shared) for _, device in devices):
+            return  # Leave the existing startup conflict check intact.
+        if expand(shared):
+            Database.set_meta(db, "fleet_plan", shared)
+    for key, device in devices:
+        if expand(device):
+            db.execute("UPDATE devices SET payload=?,revision=revision+1 WHERE id=?", (encode(device), key))
+
+    # Undo compares the saved 'after' object with the current preferences.
+    # Undoing an unrelated settings edit must not silently drop this league.
+    for key, before, after in db.execute(
+        "SELECT id,before_payload,after_payload FROM edit_history WHERE undone_by IS NULL"
+    ).fetchall():
+        old, new = json.loads(before), json.loads(after)
+        changed_before, changed_after = expand(old), expand(new)
+        if changed_before or changed_after:
+            db.execute("UPDATE edit_history SET before_payload=?,after_payload=? WHERE id=?",
+                       (encode(old), encode(new), key))
 
 
 def is_database_busy(error):
@@ -54,7 +104,7 @@ class Database:
     # Older releases must not ignore completion, discovery, or source priority.
     # Older planners treat Prime idle rows as ordinary wildcard-rule content.
     # Fence downgrades even though the persisted schema needs no new columns.
-    SCHEMA_VERSION = 26
+    SCHEMA_VERSION = 27
 
     def __init__(self, path):
         self.path = path
@@ -266,21 +316,12 @@ class Database:
                 share_account(db)
             if version < 20:
                 # Expand only the previous full selection; preserve custom lists and opt-outs.
-                cup_leagues = ["eng.league_cup", "ger.dfb_pokal"]
-                previous_defaults = {
-                    "nfl", "college-football", "nhl", "mlb", "nba", "cfl", "uefa.champions",
-                    "eng.2", "ger.1", "ger.2", "eng.3", "eng.4", "uefa.europa",
-                    "uefa.europa.conf", "eng.1", "ita.1", "esp.1", "usa.1", "usa.nwsl",
-                    "eng.fa", "wnba", "mens-college-basketball", "womens-college-basketball",
-                    "pwhl", "chl", "ohl", "whl", "qmjhl", "mens-college-hockey",
-                    "womens-college-hockey", "urc", "prem", "nrl", "afl", "pll", "f1",
-                }
                 rows = db.execute("SELECT id,payload FROM devices").fetchall() if version < 19 else []
                 for device_id, payload in rows:
                     device = json.loads(payload)
                     selected = device.get("preferences", {}).get("discovery_leagues")
-                    if isinstance(selected, list) and set(selected) == previous_defaults:
-                        device["preferences"]["discovery_leagues"] = selected + cup_leagues
+                    if isinstance(selected, list) and set(selected) == PRE_CUP_DEFAULTS:
+                        device["preferences"]["discovery_leagues"] = selected + CUP_LEAGUES
                         db.execute(
                             "UPDATE devices SET payload=?, revision=revision+1 WHERE id=?",
                             (encode(device), device_id),
@@ -292,10 +333,10 @@ class Database:
                 if row:
                     canonical = json.loads(row[0])
                     selected = canonical.get("preferences", {}).get("discovery_leagues")
-                    if isinstance(selected, list) and set(selected) == previous_defaults:
+                    if isinstance(selected, list) and set(selected) == PRE_CUP_DEFAULTS:
                         from .fleet import planning_fields
 
-                        canonical["preferences"]["discovery_leagues"] = selected + cup_leagues
+                        canonical["preferences"]["discovery_leagues"] = selected + CUP_LEAGUES
                         projections = [planning_fields(json.loads(raw)) for (raw,) in
                                        db.execute("SELECT payload FROM devices").fetchall()]
                         if projections and all(fields == canonical for fields in projections):
@@ -373,6 +414,8 @@ class Database:
                         db.execute('DROP TRIGGER "' + name + '"')
                         prefix, body = sql.split(" BEGIN", 1)
                         db.execute(prefix.split(" WHEN ", 1)[0] + f" WHEN {condition} BEGIN" + body)
+            if version < 27:
+                migrate_world_juniors(db)
             db.execute(f"PRAGMA user_version={self.SCHEMA_VERSION}")
             db.commit()
         except BaseException:

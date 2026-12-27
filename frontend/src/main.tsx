@@ -896,7 +896,7 @@ function DeviceWorkspace({ deviceId, selectDevice, view, setView }: {
       (e.active || e.lifecycle.state === "live" || e.playable) &&
       (sport === "all" || e.league === sport) &&
       (!query ||
-        (e.title + " " + e.teams.map((t) => t.full_name).join(" "))
+        (leagueName(e.league) + " " + e.title + " " + e.teams.map((t) => t.full_name).join(" "))
           .toLowerCase()
           .includes(query.toLowerCase())) &&
       !["ended", "cancelled"].includes(e.lifecycle.state),
