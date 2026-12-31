@@ -1911,6 +1911,25 @@ select:focus-visible {
   border: 1px solid var(--df-line);
   border-radius: 10px;
 }
+#df-app .df-vpn-servers {
+  margin: 8px 0 18px;
+  padding-left: 1.5rem;
+}
+#df-app .df-vpn-servers li > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--df-line);
+  overflow-wrap: anywhere;
+}
+#df-app .df-vpn-servers small {
+  display: block;
+  color: var(--df-muted);
+  margin-top: 3px;
+}
 #df-app .df-vpn-policy legend {
   padding: 0 8px;
   font-weight: 600;

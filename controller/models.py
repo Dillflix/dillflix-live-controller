@@ -56,7 +56,36 @@ class Rule(StrictModel):
     kind: Literal["event", "session", "broadcast"] | None = None
 
 
+class VPNRegion(StrictModel):
+    country: str = Field(min_length=1, max_length=128)
+    province: str = Field(min_length=1, max_length=128)
+    city: str = Field(min_length=1, max_length=128)
+
+    @field_validator("country", "province", "city")
+    @classmethod
+    def nonblank(cls, value):
+        if not value.strip():
+            raise ValueError("VPN location fields cannot be blank")
+        return value.strip()
+
+
 class VPNLocationPolicy(StrictModel):
+    # Older policies identify a location by its original profile. Keep their
+    # serialized representation and active acquisition revision unchanged.
+    region: VPNRegion | None = Field(default=None, exclude_if=lambda v: v is None)
+    server_order: list[str] = Field(default_factory=list, max_length=64, exclude_if=lambda v: not v)
+
+    @field_validator("server_order")
+    @classmethod
+    def servers(cls, values):
+        import re
+        hosts = [v.strip().lower().rstrip(".") for v in values]
+        if any(not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,127}", v) or v == "direct" for v in hosts):
+            raise ValueError("Use VPN server names from the player inventory")
+        if len(set(hosts)) != len(hosts):
+            raise ValueError("A VPN server can only have one rank per location")
+        return hosts
+
     target_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]*$")
     team_cities: list[str] = Field(default_factory=list, max_length=100)
 

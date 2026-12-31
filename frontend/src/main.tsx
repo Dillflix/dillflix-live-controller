@@ -2448,6 +2448,9 @@ function DeviceWorkspace({ deviceId, selectDevice, view, setView }: {
                         {row.target_id}:{" "}
                         {row.team_cities.join(", ") ||
                           "No permitted team cities"}
+                        {row.server_order?.length
+                          ? " · Servers " + row.server_order.join(" → ")
+                          : null}
                       </span>
                     ),
                   )}

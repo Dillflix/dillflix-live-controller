@@ -95,3 +95,54 @@ test("city VPN policies persist, reorder and undo without changing the watch pla
   await page.setViewportSize({ width: 1440, height: 1000 });
   await panel.screenshot({ path: "test-results/vpn-desktop.png" });
 });
+
+test("rank servers within one shared city and retain missing servers", async ({
+  page,
+  request,
+}) => {
+  await request.post("/api/v1/simulation", {
+    data: { action: "scenario", scenario: "normal" },
+  });
+  const first = "ca1972.nordvpn.com";
+  const second = "ca2294.nordvpn.com";
+  let installed = [first, second];
+  await page.route("**/api/v1/devices/living-room/vpn-locations", (route) =>
+    route.fulfill({
+      json: {
+        enabled: true,
+        locations: installed.map((server, i) => ({
+          id: i ? "alt" : "montreal",
+          city: "Montreal",
+          country: "CA",
+          province: "QC",
+          server,
+          connectable: true,
+          routing_confirmed: true,
+        })),
+      },
+    }),
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  const settings = page.getByRole("button", { name: "Settings", exact: true });
+  await settings.click();
+  const panel = page.getByRole("region", { name: "VPN location policies" });
+  const add = panel.getByRole("button", { name: "Add location policy" });
+  await add.click();
+  await expect(add).toBeDisabled();
+  await panel.getByRole("button", { name: `Move ${second} up` }).click();
+  await panel.getByLabel("Enable location fallback").check();
+  await panel.getByRole("button", { name: "Save VPN policies" }).click();
+  await expect.poll(async () =>
+    (await (await request.get("/api/v1/overview")).json()).device.preferences
+      .vpn_policy?.locations[0]?.server_order,
+  ).toEqual([second, first]);
+  installed = [first];
+  await page.reload();
+  await settings.click();
+  await expect(panel.getByText("Not installed on this stream")).toBeVisible();
+  await expect(panel.locator("ol li").first()).toContainText(second);
+  expect(await page.evaluate(() =>
+    document.documentElement.scrollWidth <= window.innerWidth,
+  )).toBe(true);
+});

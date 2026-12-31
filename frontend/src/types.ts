@@ -72,7 +72,12 @@ export interface Rule {
 }
 export interface VPNPolicy {
   enabled: boolean;
-  locations: { target_id: string; team_cities: string[] }[];
+  locations: {
+    target_id: string;
+    team_cities: string[];
+    region?: { country: string; province: string; city: string };
+    server_order?: string[];
+  }[];
   acquisition_timeout: number;
   max_transitions: number;
   access_ttl: number;

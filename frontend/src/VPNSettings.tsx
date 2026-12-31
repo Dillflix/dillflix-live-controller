@@ -5,10 +5,75 @@ import type { VPNPolicy } from "./types";
 type Location = {
   id: string;
   city: string;
+  country?: string;
+  province?: string;
+  server?: string;
   qualified: boolean;
   connectable?: boolean;
   routing_confirmed: boolean;
 };
+type Rule = VPNPolicy["locations"][number];
+type Region = NonNullable<Rule["region"]>;
+
+function region(v?: Location): Region | undefined {
+  if (v?.country && v.province && v.city)
+    return { country: v.country, province: v.province, city: v.city };
+}
+
+function key(v?: Region) {
+  return (
+    v &&
+    [v.country, v.province, v.city]
+      .map((s) =>
+        s
+          .normalize("NFKD")
+          .replace(/\p{M}/gu, "")
+          .trim()
+          .toLowerCase()
+          .replace(/\s+/g, " "),
+      )
+      .join("|")
+  );
+}
+
+function status(v?: Location) {
+  if (!v) return "Not installed on this stream";
+  if (!v.routing_confirmed)
+    return "Confirm app routing on this TV before switching";
+  if (v.connectable ?? v.qualified) return "Available for automatic switching";
+  return v.connectable === undefined
+    ? "Update Prime Player to allow first-use switching"
+    : "Managed networking is disabled in Prime Player";
+}
+
+function servers(row: Rule, locations: Location[]) {
+  const anchor = locations.find((v) => v.id === row.target_id);
+  const group = row.region ?? region(anchor);
+  const members = locations.filter((v) =>
+    group ? key(region(v)) === key(group) : v.id === row.target_id,
+  );
+  const host = (v: Location) =>
+    v.server?.trim().toLowerCase().replace(/\.+$/, "") ?? "";
+  const byName = new Map<string, Location>();
+  for (const v of members) {
+    const name = host(v);
+    if (
+      name &&
+      (!byName.has(name) ||
+        (v.routing_confirmed && (v.connectable ?? v.qualified)))
+    )
+      byName.set(name, v);
+  }
+  const names = [...byName.keys()].sort();
+  if (anchor && byName.has(host(anchor))) names.unshift(host(anchor));
+  return {
+    group,
+    members,
+    byName,
+    names: [...new Set([...(row.server_order ?? []), ...names])],
+  };
+}
+
 const defaults: VPNPolicy = {
   enabled: false,
   locations: [],
@@ -40,6 +105,18 @@ export function VPNSettings({
       .catch((e) => setError(e.message));
   };
   useEffect(refresh, [deviceId]);
+  // One location selector per region, even when each player uses its own IDs.
+  const choices = locations.filter((v, i) => {
+    const group = key(region(v));
+    return (
+      (!group || locations.findIndex((p) => key(region(p)) === group) === i) &&
+      !draft.locations.some(
+        (row) =>
+          row.target_id === v.id ||
+          (group && key(servers(row, locations).group) === group),
+      )
+    );
+  });
   const update = (
     index: number,
     patch: Partial<VPNPolicy["locations"][number]>,
@@ -58,14 +135,13 @@ export function VPNSettings({
       <h2>VPN location policies</h2>
       <p>
         These rules are shared by all streams. Each stream uses its own paired
-        VPN profiles; the location availability below is for the selected
-        stream.
+        VPN profiles. Availability below applies to the selected stream.
       </p>
       <p>
         Always try the current connection first. If no suitable feed is found,
-        try matching VPN locations in the order below, then direct. Direct is
-        always permitted. Each switch interrupts playback and may take three
-        minutes or longer.
+        try servers in rank order within each matching location, then direct.
+        Each switch interrupts playback. Newly installed servers follow ranked
+        servers.
       </p>
       <label className="df-vpn-toggle">
         <input
@@ -76,16 +152,21 @@ export function VPNSettings({
         Enable location fallback
       </label>
       <p>
-        Match either team's city, not the event venue. Events without a matching
-        city can fall back only to direct. Providers and entitlement are checked
-        again after each switch.
+        Rules match either team’s city. Events without a matching city can fall
+        back only to direct. Providers and entitlement are checked again after
+        each switch.
       </p>
       {error && <p role="alert">{error}</p>}
       <button className="df-button" type="button" onClick={refresh}>
         Refresh VPN locations
       </button>
       {draft.locations.map((row, index) => {
-        const location = locations.find((v) => v.id === row.target_id);
+        const { group, members, byName, names } = servers(row, locations);
+        const move = (from: number, to: number) => {
+          const order = [...names];
+          [order[from], order[to]] = [order[to], order[from]];
+          update(index, { server_order: order, region: group });
+        };
         return (
           <fieldset className="df-vpn-policy" key={index}>
             <legend>Location policy {index + 1}</legend>
@@ -94,37 +175,72 @@ export function VPNSettings({
               <select
                 aria-label={`VPN location ${index + 1}`}
                 value={row.target_id}
-                onChange={(e) => update(index, { target_id: e.target.value })}
+                onChange={(e) => {
+                  const v = locations.find((v) => v.id === e.target.value);
+                  if (v)
+                    update(index, {
+                      target_id: v.id,
+                      region: region(v),
+                      server_order: [],
+                    });
+                }}
               >
-                {!location && (
-                  <option value={row.target_id}>
-                    {row.target_id || "Choose location"}
+                <option value={row.target_id}>
+                  {group?.city || members[0]?.city || row.target_id} (
+                  {row.target_id})
+                </option>
+                {choices.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.city} ({v.id})
                   </option>
-                )}
-                {locations
-                  .filter(
-                    (v) =>
-                      v.id === row.target_id ||
-                      !draft.locations.some((r) => r.target_id === v.id),
-                  )
-                  .map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.city} ({v.id})
-                    </option>
-                  ))}
+                ))}
               </select>
             </label>
-            <p>
-              {location
-                ? !location.routing_confirmed
-                  ? "Confirm app routing on this TV before switching"
-                  : (location.connectable ?? location.qualified)
-                    ? "Available for automatic switching"
-                    : location.connectable === undefined
-                      ? "Update Prime Player to allow first-use switching"
-                      : "Managed networking is disabled in Prime Player"
-                : "Location is not currently available from the player"}
-            </p>
+            {names.length ? (
+              <>
+                <strong>Server priority</strong>
+                <ol className="df-vpn-servers">
+                  {names.map((name, i) => (
+                    <li key={name}>
+                      <div>
+                        <span>
+                          <b>{name}</b>
+                          <small>{status(byName.get(name))}</small>
+                        </span>
+                        <span>
+                          <button
+                            type="button"
+                            className="df-button"
+                            aria-label={`Move ${name} up`}
+                            disabled={!i}
+                            onClick={() => move(i, i - 1)}
+                          >
+                            ↑
+                          </button>
+                          <button
+                            type="button"
+                            className="df-button"
+                            aria-label={`Move ${name} down`}
+                            disabled={i === names.length - 1}
+                            onClick={() => move(i, i + 1)}
+                          >
+                            ↓
+                          </button>
+                        </span>
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+                {byName.size < 2 && (
+                  <p>
+                    Install a second server for this location on this stream to
+                    enable local fallback.
+                  </p>
+                )}
+              </>
+            ) : (
+              <p>{status(members[0])}</p>
+            )}
             <label>
               Permitted team cities (one per line)
               <textarea
@@ -165,22 +281,19 @@ export function VPNSettings({
       <button
         className="df-button"
         type="button"
-        disabled={
-          draft.locations.length >= 4 ||
-          locations.every((v) =>
-            draft.locations.some((r) => r.target_id === v.id),
-          )
-        }
+        disabled={draft.locations.length >= 4 || !choices.length}
         onClick={() => {
-          const next = locations.find(
-            (v) => !draft.locations.some((r) => r.target_id === v.id),
-          );
+          const next = choices[0];
           if (next)
             setDraft({
               ...draft,
               locations: [
                 ...draft.locations,
-                { target_id: next.id, team_cities: [next.city] },
+                {
+                  target_id: next.id,
+                  region: region(next),
+                  team_cities: [next.city],
+                },
               ],
             });
         }}
@@ -190,7 +303,7 @@ export function VPNSettings({
       <p>
         Acquisition has a shared {Math.round(draft.acquisition_timeout / 60)}
         -minute deadline and at most {draft.max_transitions} switches. Upcoming
-        feeds and technical errors do not trigger location fallback.
+        feeds and uncertain launches do not trigger fallback.
       </p>
       <button
         className="df-button df-button-primary"
@@ -200,6 +313,7 @@ export function VPNSettings({
             ...draft,
             locations: draft.locations.map((row) => ({
               ...row,
+              region: servers(row, locations).group,
               team_cities: row.team_cities.map((c) => c.trim()).filter(Boolean),
             })),
           })
