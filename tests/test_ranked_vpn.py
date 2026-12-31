@@ -5,6 +5,7 @@ from playback_fixtures import payload
 from test_prime_network import network_rig
 from test_prime_workflow import cleanup, row
 
+from controller.executor.models import ExecutorError
 from controller.models import VPNPolicy
 from controller.network_policy import NetworkPolicy
 from controller.vpn_servers import ranked_targets
@@ -23,6 +24,14 @@ def policy(order):
         {"target_id": "montreal", "team_cities": ["Montreal"], "region": QC, "server_order": order},
         {"target_id": "toronto", "team_cities": ["Ottawa"], "region": ON, "server_order": ["d.net"]},
     ]}
+
+
+@pytest.fixture(autouse=True)
+def immediate_network_poll(monkeypatch):
+    from types import SimpleNamespace
+    async def no_wait(_):
+        pass
+    monkeypatch.setattr("controller.prime_player.network.asyncio", SimpleNamespace(sleep=no_wait))
 
 
 def test_groups_are_device_local_and_location_order_wins():
@@ -134,5 +143,48 @@ async def test_only_settled_profile_failures_rotate(tmp_path, reason, dispatch, 
         await w.navigate(row(w, token))
         assert [v["target_id"] for v in w.player.transitions] == (["montreal", "alt"] if rotate else ["montreal"])
         assert w.store.report(token)["operation"]["state"] == ("playing_verified" if rotate else "failed")
+    finally:
+        await cleanup(c)
+
+
+def test_profile_capacity_is_independent_of_transition_budget():
+    rows = [dict(target_id=f"city{i}", team_cities=[f"Team {i}"]) for i in range(32)]
+    saved = VPNPolicy(locations=rows)
+    assert len(saved.locations) == 32 and saved.max_transitions == 4
+    with pytest.raises(ValueError):
+        VPNPolicy(locations=rows + [dict(target_id="extra")])
+
+
+def test_conflicting_target_ids_cannot_direct_a_switch():
+    with pytest.raises(ExecutorError) as failure:
+        ranked_targets([{"target_id": "montreal"}], {
+            "locations": [profile("montreal", "a.net"), profile("montreal", "b.net", ON)]}, [])
+    assert failure.value.code == "prime_network_inventory"
+
+
+@pytest.mark.parametrize("mode,reason", [
+    ("reconfigured", "prime_network_inventory"),
+    ("budget", "prime_network_exhausted"),
+])
+async def test_stop_before_another_server_if_plan_no_longer_valid(tmp_path, monkeypatch, mode, reason):
+    c, w = network_rig(tmp_path)
+    try:
+        token, request = await setup_ranked(w, ["a.net", "b.net"])
+        if mode == "budget":
+            w.config = replace(w.config, prime_network_policy=dict(w.config.prime_network_policy, max_transitions=1))
+        previous = w.player.vpn_locations
+        async def inventory():
+            result = await previous()
+            if w.player.transitions and mode == "reconfigured":
+                result["revision"] = "v2"
+            return result
+        w.player.vpn_locations = inventory
+        async def choose(request, timezone, matcher, search, fetch, progress):
+            return await search("Jets Lions"), {"readiness": "feeds_locked"}, {}
+        monkeypatch.setattr("controller.prime_player.network.choose_search", choose)
+        with pytest.raises(ExecutorError) as failure:
+            await w.acquire_network_catalogue(token, request)
+        assert failure.value.code == reason
+        assert [v["target_id"] for v in w.player.transitions] == ["montreal"]
     finally:
         await cleanup(c)

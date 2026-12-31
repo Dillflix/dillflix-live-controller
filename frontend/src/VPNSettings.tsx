@@ -231,6 +231,15 @@ export function VPNSettings({
                     </li>
                   ))}
                 </ol>
+                {!!row.server_order?.length && (
+                  <button
+                    type="button"
+                    className="df-button"
+                    onClick={() => update(index, { server_order: [] })}
+                  >
+                    Reset server order
+                  </button>
+                )}
                 {byName.size < 2 && (
                   <p>
                     Install a second server for this location on this stream to
@@ -281,7 +290,7 @@ export function VPNSettings({
       <button
         className="df-button"
         type="button"
-        disabled={draft.locations.length >= 4 || !choices.length}
+        disabled={draft.locations.length >= 32 || !choices.length}
         onClick={() => {
           const next = choices[0];
           if (next)

@@ -109,7 +109,7 @@ class VPNLocationPolicy(StrictModel):
 
 class VPNPolicy(StrictModel):
     enabled: bool = False
-    locations: list[VPNLocationPolicy] = Field(default_factory=list, max_length=4)
+    locations: list[VPNLocationPolicy] = Field(default_factory=list, max_length=32)
     acquisition_timeout: int = Field(default=MAX_ACQUISITION_SECONDS, ge=120, le=MAX_ACQUISITION_SECONDS)
     max_transitions: int = Field(default=4, ge=1, le=4)
     access_ttl: int = Field(default=300, ge=60, le=3600)

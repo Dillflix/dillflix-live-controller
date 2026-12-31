@@ -27,6 +27,13 @@ NETWORK_ERRORS = {
 }
 
 
+def check_inventory_revision(acquisition, network):
+    expected = acquisition.get("inventory_revision")
+    actual = network.get("configuration_revision")
+    if expected and actual and expected != actual:
+        raise ExecutorError("prime_network_inventory", "VPN profiles changed during acquisition")
+
+
 class NetworkAcquisition:
     @property
     def network_policy(self):
@@ -100,6 +107,7 @@ class NetworkAcquisition:
                 # control receipt before submitting the original operation ID.
                 health = await self._network_read(token, acquisition, lambda: self.check_session(control=True))
                 require_runtime_compatible(health)
+                check_inventory_revision(acquisition, health["network"])
                 receipt = self.player.control_ownership(health)
                 if receipt.get("mode") != "automatic" or not receipt.get("acknowledged"):
                     raise ExecutorError("prime_ownership_unavailable", "Waiting for automatic device ownership")
@@ -122,6 +130,7 @@ class NetworkAcquisition:
             elif status["state"] == "ready":
                 latest = await self._network_read(token, acquisition, lambda: self.check_session(control=True))
                 network = latest.get("network", {})
+                check_inventory_revision(acquisition, network)
                 if (latest["session_id"] != status.get("session_id") or network.get("context_id") != status.get("context_id")
                         or network.get("state") != "ready"
                         or (network.get("context") or {}).get("target_id") != target):
@@ -189,6 +198,7 @@ class NetworkAcquisition:
             if acquisition.get("operation"):
                 await self.network_transition(token, acquisition, acquisition["operation"]["target_id"])
                 continue
+            check_inventory_revision(acquisition, network)
             retry = acquisition.get("retry_server")
             if network.get("state") != "ready" and not retry:
                 require_runtime_compatible(health)
@@ -207,6 +217,7 @@ class NetworkAcquisition:
                     revision = inventory.get("revision")
                     if revision != acquisition.setdefault("inventory_revision", revision):
                         raise ExecutorError("prime_network_inventory", "VPN profiles changed during acquisition")
+                    check_inventory_revision(acquisition, network)
                     failed = [s["target_id"] for s in acquisition.get("failed_servers", [])]
                     servers, missing, skipped = ranked_targets(
                         rule["matched_policies"], inventory, acquisition["tried"] + failed)

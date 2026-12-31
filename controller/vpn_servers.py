@@ -1,4 +1,5 @@
 """Resolve shared city and server preferences against one player's local profiles."""
+from .executor.models import ExecutorError
 from .network_policy import city_key
 
 
@@ -16,7 +17,14 @@ def host(row):
 
 def ranked_targets(matches, inventory, tried):
     """Preserve policy order. Never use a saved hostname as a connection command."""
-    profiles = {p["id"]: p for p in inventory["locations"] if p["id"] != "direct"}
+    profiles = {}
+    for p in inventory["locations"]:
+        if (not isinstance(p, dict) or not isinstance(p.get("id"), str) or not p["id"]
+                or p["id"] in profiles or (p.get("profile_uuid") is not None
+                                          and not isinstance(p["profile_uuid"], str))):
+            raise ExecutorError("prime_network_inventory", "Invalid or duplicate player VPN profile")
+        if p["id"] != "direct":
+            profiles[p["id"]] = p
     used = set(tried)
     hosts = {host(profiles[t]) for t in tried if t in profiles} - {""}
     uuids = {profiles[t].get("profile_uuid") for t in tried if t in profiles} - {None, ""}

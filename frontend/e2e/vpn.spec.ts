@@ -127,6 +127,10 @@ test("rank servers within one shared city and retain missing servers", async ({
   const settings = page.getByRole("button", { name: "Settings", exact: true });
   await settings.click();
   const panel = page.getByRole("region", { name: "VPN location policies" });
+  // Demo scenario changes retain shared preferences across browser tests.
+  const remove = panel.getByRole("button", { name: "Remove location policy" });
+  await expect(panel).toBeVisible();
+  for (let n = await remove.count(); n > 0; --n) await remove.first().click();
   const add = panel.getByRole("button", { name: "Add location policy" });
   await add.click();
   await expect(add).toBeDisabled();
@@ -140,6 +144,7 @@ test("rank servers within one shared city and retain missing servers", async ({
   installed = [first];
   await page.reload();
   await settings.click();
+  await expect(panel.getByText("Available for automatic switching")).toHaveCount(1);
   await expect(panel.getByText("Not installed on this stream")).toBeVisible();
   await expect(panel.locator("ol li").first()).toContainText(second);
   expect(await page.evaluate(() =>
