@@ -9,6 +9,7 @@ from ..executor.models import ExecutorError
 from ..model_diagnostics import capture_model_calls_async
 from ..network_policy import NetworkPolicy
 from ..planner import parse_time
+from ..vpn_servers import ranked_targets
 from .matching import selection_state
 from .search import choose_search
 from .linear import catalogue_capability, read_catalogue
@@ -24,6 +25,13 @@ NETWORK_ERRORS = {
     "network_transition_budget": "Network transition rate limit reached; allow the device to settle",
     "network_deadline_expired": "Network acquisition deadline expired",
 }
+
+
+def check_inventory_revision(acquisition, network):
+    expected = acquisition.get("inventory_revision")
+    actual = network.get("configuration_revision")
+    if expected and actual and expected != actual:
+        raise ExecutorError("prime_network_inventory", "VPN profiles changed during acquisition")
 
 
 class NetworkAcquisition:
@@ -80,7 +88,10 @@ class NetworkAcquisition:
                 raise ExecutorError("prime_network_exhausted", "Configured network transition limit reached")
             op = {"operation_id": uuid4().hex, "target_id": target,
                   "deadline_at": acquisition["deadline_at"], "interrupt_playback": True}
-            acquisition.update(operation=op, transitions=acquisition["transitions"] + 1)
+            selected = next((p for p in acquisition.get("remaining_servers", []) if p["target_id"] == target), {})
+            acquisition.setdefault("server_history", []).append({**selected, "target_id": target, "operation_id": op["operation_id"]})
+            acquisition.update(operation=op, transitions=acquisition["transitions"] + 1,
+                               retry_server=False)
             await self.database_call(self._save_network, token, acquisition)  # Must precede the first RPC.
         while True:
             await self.database_call(self._network_allowed, token, acquisition)
@@ -96,6 +107,7 @@ class NetworkAcquisition:
                 # control receipt before submitting the original operation ID.
                 health = await self._network_read(token, acquisition, lambda: self.check_session(control=True))
                 require_runtime_compatible(health)
+                check_inventory_revision(acquisition, health["network"])
                 receipt = self.player.control_ownership(health)
                 if receipt.get("mode") != "automatic" or not receipt.get("acknowledged"):
                     raise ExecutorError("prime_ownership_unavailable", "Waiting for automatic device ownership")
@@ -118,13 +130,30 @@ class NetworkAcquisition:
             elif status["state"] == "ready":
                 latest = await self._network_read(token, acquisition, lambda: self.check_session(control=True))
                 network = latest.get("network", {})
+                check_inventory_revision(acquisition, network)
                 if (latest["session_id"] != status.get("session_id") or network.get("context_id") != status.get("context_id")
-                        or network.get("state") != "ready"):
+                        or network.get("state") != "ready"
+                        or (network.get("context") or {}).get("target_id") != target):
                     raise ExecutorError("prime_network_context_changed", "Completed transition no longer owns the network context")
                 acquisition.update(operation=None, last_operation=op, context_id=status["context_id"], target_id=target)
                 await self.database_call(self._save_network, token, acquisition)
                 return latest
             elif status["state"] in {"failed", "cancelled"}:
+                # A settled, server-specific failure can leave no ready context.
+                # Persist the failed target before considering the next server.
+                # Never rotate on uncertain dispatch, cancellation, auth failure,
+                # runtime failure, or a general bridge/ownership problem.
+                if (status["state"] == "failed" and target != "direct"
+                        and acquisition.get("policy_matches")
+                        and status.get("error") in {"network_connection_failed", "network_profile_missing"}
+                        and status.get("failed_phase") in {"changing_network", "reconciling_network"}
+                        and status.get("dispatch") in {"not_sent", "settled"}):
+                    acquisition.setdefault("failed_servers", []).append({
+                        "target_id": target, "operation_id": op["operation_id"], "error": status["error"],
+                    })
+                    acquisition.update(operation=None, last_operation=op, retry_server=True)
+                    await self.database_call(self._save_network, token, acquisition)
+                    return None
                 if status.get('error') == 'prime_javascript_analysis_pending':
                     # The operation is terminal, but the player still owns its
                     # independently progressing analysis. Resume from fresh
@@ -167,29 +196,38 @@ class NetworkAcquisition:
             if not network.get("enabled"):
                 raise ExecutorError("prime_network_disabled", "Configured network acquisition requires enabled Prime Player networking")
             if acquisition.get("operation"):
-                health = await self.network_transition(token, acquisition, acquisition["operation"]["target_id"])
-                network = health["network"]
-            if network.get("state") != "ready":
+                await self.network_transition(token, acquisition, acquisition["operation"]["target_id"])
+                continue
+            check_inventory_revision(acquisition, network)
+            retry = acquisition.get("retry_server")
+            if network.get("state") != "ready" and not retry:
                 require_runtime_compatible(health)
                 # Startup/adoption already belongs to the player. Do not replace it.
                 await self.database_call(self.store.phase, token, "network_recovering")
                 await asyncio.sleep(2)
                 continue
-            target = network["context"]["target_id"]
-            if target in acquisition["tried"]:
+            target = (network.get("context") or {}).get("target_id")
+            if retry or target in acquisition["tried"]:
                 previous = acquisition.get("last_state")
                 choices = [t for t in rule["targets"] if t not in acquisition["tried"]]
                 if "matched_policies" in rule and previous in rule["fallback_on"]:
-                    inventory = await self.player.vpn_locations()
-                    await self.database_call(self._network_allowed, token, acquisition)
-                    available = {p["id"] for p in inventory.get("locations", [])
-                                 if p.get("connectable", p.get("qualified")) is True
-                                 and p.get("routing_confirmed") is True}
-                    skipped = [t for t in choices if t != "direct" and t not in available]
-                    acquisition["unavailable_targets"] = skipped
-                    choices = [t for t in choices if t == "direct" or t in available]
+                    inventory = await self._network_read(token, acquisition, self.player.vpn_locations)
+                    if not isinstance(inventory, dict) or not isinstance(inventory.get("locations"), list):
+                        raise ExecutorError("prime_network_inventory", "Invalid player VPN inventory")
+                    revision = inventory.get("revision")
+                    if revision != acquisition.setdefault("inventory_revision", revision):
+                        raise ExecutorError("prime_network_inventory", "VPN profiles changed during acquisition")
+                    check_inventory_revision(acquisition, network)
+                    failed = [s["target_id"] for s in acquisition.get("failed_servers", [])]
+                    servers, missing, skipped = ranked_targets(
+                        rule["matched_policies"], inventory, acquisition["tried"] + failed)
+                    acquisition.update(remaining_servers=servers, unavailable_targets=missing,
+                                       skipped_servers=skipped)
+                    choices = [s["target_id"] for s in servers]
                     await self.database_call(self._save_network, token, acquisition)
                 if previous not in rule["fallback_on"] or not choices:
+                    if acquisition.get("failed_servers"):
+                        raise ExecutorError("prime_network_transition_failed", "VPN server failures prevented a complete feed check")
                     await self.database_call(self.complete_search, token, previous or "access_unknown", error=acquisition.get("last_error"))
                     return False
                 await self.network_transition(token, acquisition, choices[0])

@@ -66,8 +66,12 @@ class NetworkPolicy:
             if not self.enabled or not any(o.get("app") == "prime_video" for o in options):
                 return None
             cities = event_cities(snapshot)
-            matches = [{"target_id": row["target_id"], "cities": [c for c in cities if city_key(c) in {city_key(v) for v in row["team_cities"]}]} for row in self.locations]
-            matches = [row for row in matches if row["cities"]]
+            matches = []
+            for row in self.locations:
+                permitted = {city_key(v) for v in row["team_cities"]}
+                matched = [c for c in cities if city_key(c) in permitted]
+                if matched:
+                    matches.append({**{k: v for k, v in row.items() if k != "team_cities"}, "cities": matched})
             return {"targets": [row["target_id"] for row in matches] + ["direct"],
                     "fallback_on": ["feeds_unavailable", "feeds_locked", "feeds_language", "no_matching_feed"],
                     "matched_policies": matches, "team_cities": cities}

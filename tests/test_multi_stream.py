@@ -165,7 +165,8 @@ def test_vpn_edit_from_second_stream_shares_revision_and_undo(fleet):
     body = client.get(path).json()
     old_first = read(client)["device"]["revision"]
     original = body["preferences"].get("vpn_policy")
-    policy = {"enabled": True, "locations": [{"target_id": "montreal", "team_cities": ["Montreal"]}]}
+    policy = {"enabled": True, "locations": [{"target_id": "montreal", "team_cities": ["Montreal"],
+                                               "server_order": ["b.example", "a.example"]}]}
     body["preferences"]["vpn_policy"] = policy
     body.update(command_id=str(uuid4()), expected_revision=body.pop("revision"))
     result = client.put(path, json=body)
@@ -173,6 +174,7 @@ def test_vpn_edit_from_second_stream_shares_revision_and_undo(fleet):
     assert client.put(path, json=body).json() == result.json()
     left, right = read(client), read(client, "second-tv")
     assert left["device"]["preferences"]["vpn_policy"] == right["device"]["preferences"]["vpn_policy"]
+    assert left["device"]["preferences"]["vpn_policy"]["locations"] == policy["locations"]
     assert left["device"]["revision"] > old_first
     response = client.post("/api/v1/devices/second-tv/undo", json={
         "command_id": str(uuid4()), "expected_revision": right["device"]["revision"],

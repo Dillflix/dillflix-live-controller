@@ -26,15 +26,44 @@ current and direct. The current network is always tried first, even without a
 matching city policy. On failure, try matching VPN locations in UI order, then
 direct. Direct is always allowed. Already checked targets are skipped.
 
+## Rank servers within a location
+
+You can configure up to 32 location rules. Each player supports up to 32
+profiles in total. Give every server a distinct profile ID in the player provisioning recipe. Keep
+the original ID for the existing server. For each additional server, use the same
+country, province and city as its location and the provider's actual server
+hostname. Provision the complete recipe on each TV separately. Check the
+per-profile routing for Prime Video and the VPN bridge on each TV. Refresh VPN
+locations for each stream and check the displayed availability.
+
+Use the up and down arrows under **Server priority**, then **Save VPN policies**.
+Ranks follow hostnames across streams even when local IDs and UUIDs differ. The
+location order takes precedence over the server order. Unranked servers follow
+ranked ones, original profile first and then by hostname. **Reset server order**
+restores that default when saved. A working connection stays in use until a
+permitted fallback. Editing ranks does not immediately connect to that server.
+
+A missing ranked server stays in the shared order for other streams. A player
+skips missing or unconfirmed profiles and duplicate hosts or UUIDs. Legacy city
+rules infer the region from the original profile. Save the rule once with the
+original profile present to keep the region if the original ID later disappears.
+Legacy explicit route allowlists still permit only their exact target IDs.
+
+A settled server-specific connection failure or missing profile can advance to
+the next eligible server. Ambiguous dispatch, authentication, permission, runtime
+and bridge failures do not authorize another switch. Video that plays a blackout
+notice while reporting healthy playback needs separate evidence of a refusal.
+The controller does not inspect video frames.
+
 Fallback allows absent, unavailable, unentitled, or confirmed language-rejected
 feeds. Upcoming feeds and unknown/parser/model/runtime errors do not trigger
-switches. Each location gets fresh search and broadcast selection: providers and
+switches. Each new server gets fresh search and broadcast selection. Providers and
 entitlement are never copied from another network context. Acquisition diagnostics
-retain matched cities and per-location outcomes.
+retain matched cities, server history, skipped servers and per-target outcomes.
 
-Defaults allow a shared 30-minute deadline and at most four switches to accommodate
-multi-minute Prime startups. These are ceilings; unrelated locations are never
-visited. Successful playback stays on its current network. The controller uses
+The default five-minute deadline and four-switch budget cover the entire request,
+including direct fallback and retries across restarts. A lower-ranked server
+may never be attempted within those limits. Successful playback stays on its current network. The controller uses
 the player's `connectable` inventory field, which reflects enabled networking
 and confirmed app routing. Legacy `qualified` history is not an activation gate.
 For older players without `connectable`, their existing `qualified` requirement
@@ -48,8 +77,8 @@ Enabling fallback authorizes playback interruption. No manual direct/VPN/direct
 sequence is required before enabling it. Each actual switch verifies the bridge,
 network and replacement Prime session before catalogue or playback work resumes.
 First-use eligibility does not claim successful regional playback or entitlement.
-Updating the host player/controller for this change requires no bridge reinstall
-or profile import.
+Ranking existing profiles needs no bridge reinstall. Adding new servers
+requires importing those profiles on each device.
 
 ## Coordinated contract tests
 
